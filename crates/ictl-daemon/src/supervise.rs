@@ -512,16 +512,18 @@ impl Daemon {
         true
     }
 
-    /// A mount that failed may be a broken cache: after a few in a row it is downloaded again (`ICTL_DDI_DIR` is the
-    /// user's own and never deleted)
+    /// The DDI is the user's own, taken from Xcode: it is never deleted. After a few failed mounts in a row, the
+    /// log says to take it from Xcode again
     fn ddi_failed(&self, g: &mut Inner, mount_failed: bool) {
-        if mount_failed && self.cfg.ddi_dir.is_none() {
+        if mount_failed {
             g.dev.ddi_failures += 1;
             if g.dev.ddi_failures >= DDI_FAILURES_INVALIDATE {
-                self.log.log(&ictl_l10n::log_trf!("开发者镜像连续 {} 次挂载失败，清掉缓存，下次重新下载", "Mounting the developer disk image failed {} times in a row, clearing the cache to download it again", g.dev.ddi_failures));
-                // the cache of the image this phone takes (the classic personalized one on iOS 17–18)
-                let legacy = ictl_device::ddi::legacy(g.conn.info.as_ref().map_or(0, |i| i.major_version()));
-                ictl_device::ddi::invalidate(&self.cfg.ddi_cache_for(legacy), ictl_device::ddi::files_for(legacy));
+                self.log.log(&ictl_l10n::log_trf!(
+                    "开发者镜像连续 {} 次挂载失败；它可能比手机的 iOS 旧，请从新版 Xcode 重新提取（{}）",
+                    "Mounting the developer disk image failed {} times in a row; it may be older than the phone's iOS. Take it from a newer Xcode again ({})",
+                    g.dev.ddi_failures,
+                    ictl_device::ddi::GUIDE
+                ));
                 g.dev.ddi_failures = 0;
             }
         }
@@ -595,7 +597,6 @@ async fn ensure_ddi(
     t: &mut Tunnel,
     legacy: bool,
     cache: &std::path::Path,
-    url: &str,
     user_dir: Option<&std::path::Path>,
 ) -> Result<Option<String>, (DeviceError, bool)> {
     if legacy {
@@ -606,12 +607,7 @@ async fn ensure_ddi(
         return Ok(None);
     }
     let files = ictl_device::ddi::files_for(legacy);
-    let dir = match user_dir {
-        Some(d) => ictl_device::ddi::require_complete(d, files),
-        None if legacy => ictl_device::ddi::ensure_cache(cache, &ictl_device::ddi::personalized_url(url), files).await,
-        None => ictl_device::ddi::ensure_cache(cache, url, files).await,
-    }
-    .map_err(|e| (e, false))?;
+    let dir = ictl_device::ddi::require_complete(user_dir.unwrap_or(cache), files).map_err(|e| (e, false))?;
     if legacy {
         device.mount_legacy_ddi(&dir).await.map_err(|e| (e, true))?;
         return Ok(Some("personalized".to_owned()));

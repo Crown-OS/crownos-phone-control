@@ -26,12 +26,8 @@ pub struct DebugArgs {
 enum Check {
     /// Inspect usbmuxd endpoints or probe a paired device's selected transport (stop the daemon before a probe).
     Wifi(wifi::WifiProbe),
-    /// 1. 开发者镜像：已挂载就报告版本；否则用 restore_dir（缺文件会下载）个性化 + TSS 并挂载
-    Ddi {
-        restore_dir: PathBuf,
-        #[arg(long, default_value = ictl_device::ddi::DEFAULT_BASE_URL)]
-        url: String,
-    },
+    /// 1. 开发者镜像：已挂载就报告版本；否则用 restore_dir（从 Xcode 提取的文件）个性化 + TSS 并挂载
+    Ddi { restore_dir: PathBuf },
     /// 2. HID：媒体流 + universalhidservice tap，再按 Home（以截图对比为准，调用成功不代表生效）
     Hid { x: f64, y: f64 },
     /// 2a. HID 键盘：逐键输入美式键盘按得出来的文字（先在手机上点中一个输入框，以截图为准）
@@ -253,7 +249,7 @@ pub async fn run(data_dir: &Path, udid: Option<&str>, args: DebugArgs) -> anyhow
     println!("{}", ictl_l10n::trf!("手机 {} iOS {}", "Phone {} iOS {}", info.product_type, info.product_version));
     match args.check {
         Check::Wifi(_) => unreachable!("handled before the USB-only checks"),
-        Check::Ddi { restore_dir, url } => {
+        Check::Ddi { restore_dir } => {
             // iOS 17–18: the classic personalized image through mobile_image_mounter, in `<restore_dir>/personalized`
             let legacy = ictl_device::ddi::legacy(info.major_version());
             let files = ictl_device::ddi::files_for(legacy);
@@ -274,16 +270,11 @@ pub async fn run(data_dir: &Path, udid: Option<&str>, args: DebugArgs) -> anyhow
                 None => {
                     let t0 = Instant::now();
                     let v = if legacy {
-                        let dir = ictl_device::ddi::ensure_cache(
-                            &restore_dir.join("personalized"),
-                            &ictl_device::ddi::personalized_url(&url),
-                            files,
-                        )
-                        .await?;
+                        let dir = ictl_device::ddi::require_complete(&restore_dir.join("personalized"), files)?;
                         device.mount_legacy_ddi(&dir).await?;
                         "personalized".to_owned()
                     } else {
-                        let dir = ictl_device::ddi::ensure_cache(&restore_dir, &url, files).await?;
+                        let dir = ictl_device::ddi::require_complete(&restore_dir, files)?;
                         t.mount_ddi(&dir).await?
                     };
                     println!(

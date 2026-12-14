@@ -49,7 +49,6 @@ pub const DATA_DIR: &str = "ICTL_DATA_DIR";
 pub const SOCKET: &str = "ICTL_SOCKET";
 pub const LOG: &str = "ICTL_LOG";
 pub const ANISETTE_URL: &str = "ICTL_ANISETTE_URL";
-pub const DDI_URL: &str = "ICTL_DDI_URL";
 pub const DDI_DIR: &str = "ICTL_DDI_DIR";
 pub const FFMPEG: &str = "ICTL_FFMPEG";
 pub const WDA_UNSIGNED: &str = "ICTL_WDA_UNSIGNED";
@@ -119,7 +118,6 @@ pub const ALL: &[Var] = &[
     var(SOCKET, Kind::Setting, true),
     var(LOG, Kind::Setting, true),
     var(ANISETTE_URL, Kind::Setting, true),
-    var(DDI_URL, Kind::Setting, true),
     var(DDI_DIR, Kind::Setting, true),
     var(FFMPEG, Kind::Setting, false),
     var(WDA_UNSIGNED, Kind::Setting, true),

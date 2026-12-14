@@ -1038,7 +1038,7 @@ impl Tunnel {
         .await
     }
 
-    /// 个性化并安装开发者镜像。`restore_dir` 见 [`ddi::ensure_cache`]
+    /// 个性化并安装开发者镜像。`restore_dir` 见 [`ddi`]
     pub async fn mount_ddi(&mut self, restore_dir: &Path) -> Result<String> {
         let assets = Cryptex1Assets::load(restore_dir).await?;
         // 含 TSS 联网签票

@@ -40,7 +40,6 @@ pub struct Config {
     pub udid: Option<String>,
     /// 未签名的 WDA：默认是数据目录里的 `wda_unsigned_cache`，第一次签名前下载
     pub wda_unsigned: Option<PathBuf>,
-    pub ddi_url: String,
     /// 自己从 Xcode 提取的 DDI Restore 目录；设了就不下载，也从不删除里面的文件
     pub ddi_dir: Option<PathBuf>,
     pub anisette_url: Option<String>,
@@ -225,7 +224,6 @@ impl Config {
             socket: crate::protocol::default_socket(),
             udid: env(crate::protocol::env::UDID),
             wda_unsigned: env(crate::protocol::env::WDA_UNSIGNED).map(PathBuf::from),
-            ddi_url: env(crate::protocol::env::DDI_URL).unwrap_or_else(|| ictl_device::ddi::DEFAULT_BASE_URL.into()),
             ddi_dir: env(crate::protocol::env::DDI_DIR).map(PathBuf::from),
             anisette_url: env(crate::protocol::env::ANISETTE_URL),
             screen_fallback,
@@ -284,7 +282,6 @@ impl Config {
             socket: data_dir.join("daemon.sock"),
             udid: None,
             wda_unsigned: None,
-            ddi_url: ictl_device::ddi::DEFAULT_BASE_URL.into(),
             ddi_dir: None,
             anisette_url: None,
             screen_fallback: None,
@@ -443,7 +440,7 @@ impl Config {
             None => (wda_unsigned_cache(&self.data_dir), true),
         }
     }
-    /// 守护进程自己下载的开发者镜像缓存（没设 `ICTL_DDI_DIR` 时用）
+    /// 从 Xcode 提取的开发者镜像（没设 `ICTL_DDI_DIR` 时用；`scripts/extract-ddi-from-xcode.py` 写到这里）
     pub fn ddi_cache(&self) -> PathBuf {
         self.data_dir.join("ddi")
     }

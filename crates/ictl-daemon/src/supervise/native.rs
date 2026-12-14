@@ -144,8 +144,7 @@ impl Daemon {
             self.set_state(g, DeviceState::Preparing { last_error: None });
         }
         let legacy = ictl_device::ddi::legacy(g.conn.info.as_ref().map_or(0, |i| i.major_version()));
-        let (cache, url, user_dir) =
-            (self.cfg.ddi_cache_for(legacy), self.cfg.ddi_url.clone(), self.cfg.ddi_dir.clone());
+        let (cache, user_dir) = (self.cfg.ddi_cache_for(legacy), self.cfg.ddi_dir.clone());
         // a WDA launched in the background before (WDA control earlier): not wanted now, ended once the image is up
         // (AppService needs it). Legacy `state.json` records were eagerly migrated into `wda-adopt/` at startup
         // (`legacy_pid_only = true`); an unreadable record is left alone.
@@ -160,7 +159,7 @@ impl Daemon {
             let _lease = lease;
             let _device_hold = device_hold;
             let mut t = device.open_tunnel().await.map_err(|e| (e, false))?;
-            let r = ensure_ddi(&device, &mut t, legacy, &cache, &url, user_dir.as_deref()).await;
+            let r = ensure_ddi(&device, &mut t, legacy, &cache, user_dir.as_deref()).await;
             let stopped = match (&r, known.as_ref()) {
                 (Ok(_), Some(rec)) => {
                     let expect = detached::expect_for(rec);

@@ -38,7 +38,7 @@ MPL-2.0 是按文件计算的弱 copyleft：
 
 | 东西 | 原因 | 处理 |
 |---|---|---|
-| 开发者镜像（DDI、Cryptex 组件、BuildManifest） | 苹果的文件 | 运行时下载到 `ddi/` 缓存；发布包和仓库都不包含。下载来源默认与 pymobiledevice3 一致（社区维护的镜像仓库），也允许用户指向从 Xcode 提取的目录 |
+| 开发者镜像（DDI、Cryptex 组件、BuildManifest） | 苹果的文件 | 从不下载，发布包和仓库都不包含。每个用户用 `scripts/extract-ddi-from-xcode.py` 从自己的 Xcode 提取到 `ddi/`（见 `docs/xcode-ddi.md`），也可以用 `ICTL_DDI_DIR` 指向别的目录 |
 | XCTest.framework 等苹果框架 | 苹果的文件 | 编译 WDA 时不嵌入（Appium 官方包也不带），由手机上的开发者镜像提供 |
 | 证书、描述文件、配对记录、Apple ID 会话 | 用户秘密 | 只在用户的数据目录里，`.gitignore` 排除 |
 

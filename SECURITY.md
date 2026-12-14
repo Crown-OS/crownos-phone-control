@@ -51,5 +51,5 @@ The data directory is `~/.local/share/iphone-control`. Everything runs as your r
 
 ## Developer Disk Image and WebDriverAgent sources
 
-- The Developer Disk Image is downloaded at runtime from a community-maintained mirror (the same source pymobiledevice3 uses) unless you set `ICTL_DDI_URL` or `ICTL_DDI_DIR`. The phone verifies Apple's signature through personalization (TSS), so a tampered image will not mount.
+- This fork never downloads the Developer Disk Image. Each user takes it from their own copy of Xcode with `scripts/extract-ddi-from-xcode.py` (see `docs/xcode-ddi.md`). The phone verifies Apple's signature through personalization (TSS), so a tampered image will not mount.
 - The unsigned WebDriverAgent comes from Appium's official release (pinned version, sha256-checked) and is signed locally with your Apple ID.
