@@ -1,3 +1,8 @@
+> **CrownOS fork.** This fork never downloads Apple's Developer Disk Image. You take it from
+> your own copy of Xcode, one time: put the Xcode files in `~/Downloads/CrownOS-Xcode/` and run
+> `scripts/extract-ddi-from-xcode.py`. First check that the Xcode license allows your use.
+> See [docs/xcode-ddi.md](docs/xcode-ddi.md).
+
 <div align="center">
   <a href="https://github.com/Derrors/iphone-control">
     <img src="docs/images/banner.svg" alt="iphone-control: Let AI agents operate real iPhones and iPads over USB or Wi-Fi" width="100%">
