@@ -62,8 +62,9 @@ On a Mac that also runs CrownOS (dual boot), do steps 1 and 2 in macOS.
    with your Apple account and download Xcode. The file is `Xcode_<version>.xip`, several GB.
 2. Put the `.xip` file in `~/Downloads/CrownOS-Xcode/`.
 
-The script reads the `.xip` as a stream and keeps only the disk image. Some Xcode versions get
-the disk image only when Xcode opens on a Mac. Then the script says so, and you must use way A.
+The script reads the `.xip` as a stream and keeps only the disk image. It finds the image in the
+package `Xcode.app/Contents/Resources/Packages/XcodeSystemResources_Full.pkg`. If you already
+have that package, you can put only it in the folder instead of the `.xip`.
 
 ## 3. Run the script
 

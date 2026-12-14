@@ -13,6 +13,8 @@ Put ONE of these in the input folder (default: ~/Downloads/CrownOS-Xcode):
                   or the same file from inside Xcode.app (needs 7z)
   Xcode_*.xip     the Xcode download from developer.apple.com (needs bsdtar and 7z; it reads
                   several GB, and keeps only the DDI)
+  XcodeSystemResources_Full.pkg
+                  the package in Xcode.app/Contents/Resources/Packages that installs the DDI
 
 The result goes to ${XDG_DATA_HOME:-~/.local/share}/iphone-control/ddi (the cryptex image) and
 ddi/personalized (the image of iOS 17-18), or to --output.
@@ -127,59 +129,93 @@ def unpack_dmg(dmg: Path, work: Path) -> Path:
 
 
 def pbzx_chunks(stream: BinaryIO) -> Iterator[bytes]:
-    """Decodes Apple's pbzx stream (the payload of a .xip) chunk by chunk."""
-    if stream.read(4) != b"pbzx":
-        raise ExtractError("the Content of this .xip is not a pbzx stream")
+    """Decodes the rest of Apple's pbzx stream, after its 4-byte magic, chunk by chunk."""
     stream.read(8)
     while True:
         header = stream.read(16)
         if not header:
             return
         if len(header) != 16:
-            raise ExtractError("the .xip ends in the middle of a chunk")
+            raise ExtractError("the file ends in the middle of a chunk; is the download complete?")
         _, size = struct.unpack(">QQ", header)
         chunk = stream.read(size)
         if len(chunk) != size:
-            raise ExtractError("the .xip ends in the middle of a chunk")
+            raise ExtractError("the file ends in the middle of a chunk; is the download complete?")
         yield lzma.decompress(chunk) if chunk.startswith(b"\xfd7zXZ\x00") else chunk
 
 
-def unpack_xip(xip: Path, work: Path) -> Path:
-    """Streams Xcode out of a .xip and keeps only the iOS DDI image."""
+def unpack_member(archive: Path, member: str, out: Path, patterns: list[str]) -> bool:
+    """Streams the cpio `member` of a xar archive (.xip or .pkg) into `out`, keeping only `patterns`.
+
+    The member is pbzx (a .xip, newer packages) or anything that bsdtar reads (gzip cpio).
+    Returns whether the archive could be read to its end."""
     bsdtar = need("bsdtar")
-    seven_zip()
-    print(f"Reading {xip.name}. This takes several minutes; only the disk image is kept.")
-    out = work / "xip"
-    out.mkdir()
-    content = subprocess.Popen([bsdtar, "-xOf", str(xip), "Content"], stdout=subprocess.PIPE)
-    cpio = subprocess.Popen(
-        [bsdtar, "-x", "-f", "-", "-C", str(out), "--include", "*iOS_DDI.dmg", "--include", "*iOS_DDI/Restore/*"],
-        stdin=subprocess.PIPE,
+    reader = subprocess.Popen([bsdtar, "-xOf", str(archive), member], stdout=subprocess.PIPE)
+    includes = [arg for pattern in patterns for arg in ("--include", pattern)]
+    writer = subprocess.Popen(
+        [bsdtar, "-x", "-f", "-", "-C", str(out), *includes], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL
     )
-    assert content.stdout is not None and cpio.stdin is not None
+    assert reader.stdout is not None and writer.stdin is not None
     try:
-        for chunk in pbzx_chunks(content.stdout):
-            cpio.stdin.write(chunk)
+        magic = reader.stdout.read(4)
+        if magic == b"pbzx":
+            for chunk in pbzx_chunks(reader.stdout):
+                writer.stdin.write(chunk)
+        else:
+            writer.stdin.write(magic)
+            shutil.copyfileobj(reader.stdout, writer.stdin, 1 << 20)
     except BrokenPipeError:
         pass
     finally:
-        cpio.stdin.close()
-        content.stdout.close()
-    # bsdtar also fails when one of the two patterns matches nothing, so the result decides.
-    read_ok = content.wait() == 0
-    cpio.wait()
+        writer.stdin.close()
+        reader.stdout.close()
+    # bsdtar also fails when a pattern matches nothing, so only the reader's result counts.
+    read_ok = reader.wait() == 0
+    writer.wait()
+    return read_ok
+
+
+def restore_in(out: Path, work: Path) -> Path | None:
+    """The Restore directory in unpacked files, from a folder or from an iOS_DDI.dmg."""
     found = next(manifest_dirs(out), None)
     if found:
         return found
     dmgs = sorted(out.rglob("iOS_DDI.dmg"))
+    return unpack_dmg(dmgs[0], work) if dmgs else None
+
+
+def unpack_pkg(pkg: Path, work: Path) -> Path | None:
+    """Takes the iOS DDI out of Xcode's XcodeSystemResources package."""
+    bsdtar = need("bsdtar")
+    listing = subprocess.run([bsdtar, "-tf", str(pkg)], capture_output=True, text=True)
+    payloads = [m for m in listing.stdout.splitlines() if m == "Payload" or m.endswith("/Payload")]
+    out = work / f"pkg-{pkg.stem}"
+    out.mkdir()
+    for payload in payloads:
+        if not unpack_member(pkg, payload, out, ["*iOS_DDI*"]):
+            raise ExtractError(f"bsdtar could not read {pkg.name}")
+    return restore_in(out, work)
+
+
+def unpack_xip(xip: Path, work: Path) -> Path:
+    """Streams Xcode out of a .xip and keeps only the parts that hold the iOS DDI."""
+    seven_zip()
+    print(f"Reading {xip.name}. This takes several minutes; only the disk image is kept.")
+    out = work / "xip"
+    out.mkdir()
+    patterns = ["*iOS_DDI.dmg", "*iOS_DDI/Restore/*", "*/Resources/Packages/XcodeSystemResources*.pkg"]
+    read_ok = unpack_member(xip, "Content", out, patterns)
+    found = next(manifest_dirs(out), None) or restore_in(out, work)
+    if found:
+        return found
     if not read_ok:
         raise ExtractError(f"bsdtar could not read {xip.name}. Is the download complete?")
-    if not dmgs:
-        raise ExtractError(
-            f"{xip.name} has no iOS_DDI.dmg. This Xcode may download it on first launch: "
-            f"use the Mac way in {GUIDE} instead."
-        )
-    return unpack_dmg(dmgs[0], work)
+    for pkg in sorted(out.rglob("XcodeSystemResources*.pkg"), key=lambda p: "Full" not in p.name):
+        print(f"Opening {pkg.name}")
+        found = unpack_pkg(pkg, work)
+        if found:
+            return found
+    raise ExtractError(f"{xip.name} holds no iOS developer disk image. Is it a full Xcode download (15 or later)?")
 
 
 def find_restore(input_dir: Path, work: Path) -> Path:
@@ -196,7 +232,14 @@ def find_restore(input_dir: Path, work: Path) -> Path:
     xips = sorted(input_dir.glob("*.xip"))
     if xips:
         return unpack_xip(xips[-1], work)
-    raise ExtractError(f"{input_dir} has no Restore folder, .dmg or .xip of Xcode. See {GUIDE}.")
+    pkgs = sorted(input_dir.glob("XcodeSystemResources*.pkg"))
+    if pkgs:
+        print(f"Opening {pkgs[0].name}")
+        found = unpack_pkg(pkgs[0], work)
+        if found:
+            return found
+        raise ExtractError(f"{pkgs[0].name} holds no iOS developer disk image")
+    raise ExtractError(f"{input_dir} has no Restore folder, .dmg, .pkg or .xip of Xcode. See {GUIDE}.")
 
 
 # --- Writing the variants ----------------------------------------------------------------------
