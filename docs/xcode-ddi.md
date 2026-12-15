@@ -85,7 +85,7 @@ python3 scripts/extract-ddi-from-xcode.py
 
 It shows the license notice and asks you to confirm. It then checks each file against Apple's
 SHA-384 digests and writes the disk image to
-`~/.local/share/iphone-control/ddi/` (`ddi/personalized/` for iOS 17–18). After that, you can
+`~/.local/share/iphone-control/ddi/`. After that, you can
 delete the files in `~/Downloads/CrownOS-Xcode/`.
 
 Options: `--input DIR` for another folder, `--output DIR` for another place (then set

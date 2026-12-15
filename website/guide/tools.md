@@ -10,7 +10,7 @@ MCP 服务提供 18 个工具，开启[开发者工具](#开发者工具-显式�
 
 | 工具 | 作用 |
 |---|---|
-| `iphone_status` | 是否就绪、控制方式（原生或 WDA）、是否锁屏、前台 App、屏幕尺寸 |
+| `iphone_status` | 是否就绪、是否锁屏、前台 App、屏幕尺寸；手机一直不应答时说明怎么重新配对，并附 Xcode 许可提示 |
 | `iphone_screenshot` | 截图；给出 `x`、`y`、`width`、`height` 时只返回这块区域的放大图，看清小字和小图标 |
 | `iphone_list_elements` | 列出屏幕上带文字的元素：类型、文字、中心点、尺寸；`filter` 可按文字或类型筛选。结构化输出含 `matched_count`（本次读到且匹配的元素数）和 `truncated`（是否受 `limit` 截断）；原生读树提前截断时还会返回 `incomplete: true` 与 `incomplete_reason`（`element_limit` / `timeout` / `depth_limit` / `unreadable` / `overlays_incomplete`）。操作和批量的 `then: "elements"` 也返回这些字段 |
 | `iphone_wait_for` | 默认等文字出现，支持 `kind`（元素类型）、`id`（精确 accessibility identifier）与 `match`（`auto` / `exact` / `contains`）；传入 `kind` 或 `id` 时 `text` 可为空字符串。`state: "disappeared"` 等当前界面不再匹配。输入框里正在编辑的字不计入匹配。`timeout` 默认 5 秒，最多 30 秒 |
@@ -27,7 +27,7 @@ MCP 服务提供 18 个工具，开启[开发者工具](#开发者工具-显式�
 | `iphone_tap_element` | 按文字点击，支持 `kind`（元素类型）、`id`（精确 accessibility identifier）与 `match`（`auto` / `exact` / `contains`；传入 `kind` 或 `id` 时 `text` 可为空字符串）；中心被悬浮栏、键盘挡住时改点露出来的部分，整个被挡住就不点。带 `scroll`（`down` / `up`）时，屏幕上没有就慢慢边滑边找，找到就点，滑到底或滑满 `max_scrolls`（默认 8）次为止 |
 | `iphone_long_press` | 长按；`seconds` 默认 1，最多 10 |
 | `iphone_swipe` | 滑动；列表停稳后才返回。`seconds` 默认 0.3，最多 10。`hold` 先在起点按住几秒再移动，用来拖动要先长按才拿得起来的东西（主屏幕图标、可排序的列表项），0.6 左右即可；`seconds + hold` 总计不超过 10 秒 |
-| `iphone_type_text` | 在当前输入框输入文字（支持中文），输完读回核对，丢字会补上；`submit` 时按回车。`replace: true` 替换当前普通输入框的全文（`text` 为空时清空），核对全文后才会按回车；原生控制下先选中原文再粘贴覆盖，失败时原文还在，经 WDA 时先清空输入框，清空后失败原文就没了 |
+| `iphone_type_text` | 在当前输入框输入文字（支持中文），输完读回核对，丢字会补上；`submit` 时按回车。`replace: true` 替换当前普通输入框的全文（`text` 为空时清空），核对全文后才会按回车；先选中原文再粘贴覆盖，失败时原文还在 |
 | `iphone_press_button` | `home`、`volume_up`、`volume_down`、`lock` |
 | `iphone_launch_app` / `iphone_terminate_app` | 启动 / 结束 App，可以用名字（如「设置」）或 Bundle ID |
 | `iphone_open_url` | 打开链接或 URL Scheme |
@@ -48,7 +48,7 @@ MCP 服务提供 18 个工具，开启[开发者工具](#开发者工具-显式�
 | 工具 | 作用 |
 |---|---|
 | `iphone_list_devices` | 列出经 USB 或 Wi-Fi 连接的 iPhone/iPad：名字、型号、iOS 版本、UDID，标出正在控制哪台、有没有设自动解锁密码；`links: true` 时附带各设备连接线路 |
-| `iphone_select_device` | 改为控制另一台（UDID 或设备名；已配对或历史已知的离线设备也可按 UDID 预选，上线后自动接管），重启后还记得；`auto` 改回自动选。切过去后，原生控制几秒就绪，WDA 要 10~60 秒。设了 `IPHONE_UDID` 时不能切换 |
+| `iphone_select_device` | 改为控制另一台（UDID 或设备名；已配对或历史已知的离线设备也可按 UDID 预选，上线后自动接管），重启后还记得；`auto` 改回自动选。切过去后通常几秒就绪。设了 `IPHONE_UDID` 时不能切换 |
 
 详见[多台设备](./multi-device)。
 
@@ -61,7 +61,7 @@ MCP 服务提供 18 个工具，开启[开发者工具](#开发者工具-显式�
 | `iphone_app_logs` | 读手机的系统日志（默认、Error、Fault 级别；Debug、Info 会拖慢手机，不记录），可按 App 或进程、文字、时间筛选。第一次调用才开始记录：先调一次，复现问题，再调一次。缓冲有上限，结果会说明覆盖多久 |
 | `iphone_crash_reports` | 列出崩溃报告，或读取其中一份 |
 | `iphone_install_app` | 安装签好名的 `.ipa` 或 `.app`（路径在运行守护进程的机器上） |
-| `iphone_uninstall_app` | 卸载 App 及其数据。只接受 Bundle ID 或完整的显示名（不分大小写），对不上或同名的有多个时不卸载，并列出候选；不会卸载 WebDriverAgent |
+| `iphone_uninstall_app` | 卸载 App 及其数据。只接受 Bundle ID 或完整的显示名（不分大小写），对不上或同名的有多个时不卸载，并列出候选 |
 | `iphone_web_targets` | 列出可检查的网页和 WebView（Safari 标签页、混合 App 的调试构建）；页面所在的 App 要在前台 |
 | `iphone_web_eval` | 在页面里执行 JavaScript，以 JSON 返回结果：读网页内容比截图快、省 token、也更准 |
 
@@ -80,24 +80,14 @@ MCP 服务提供 18 个工具，开启[开发者工具](#开发者工具-显式�
 
 结果里会说明等了多久、页面是否可能还在加载、有没有弹窗挡着。不带 `then` 时，如果有系统弹窗挡着也会提醒。
 
-## 原生控制和 WDA 的差别
+## 原生控制的几处细节
 
-iOS 27 及以上默认原生控制，工具和返回格式保持一致，agent 通常无需区分。几处细节差别如下：
+手机经原生控制操作，agent 要知道这几点：
 
-| 方面 | 原生控制（iOS 27+） | WebDriverAgent（iOS 17–26） |
-|---|---|---|
-| 屏幕外的列表行 | 不列出，须先滚动（可用 `iphone_scroll_collect` 或 `iphone_tap_element` + `scroll`） | 会列出但无法直接点击 |
-| 文字输入 | 一律经剪贴板粘贴，守护进程自动点「允许粘贴」并在核对后还原剪贴板；`replace: true` 失败时保留原文 | 经 WDA 输入；`replace: true` 先清空再输入，失败时原文已清空 |
-| 元素粒度 | 常将列表整行合并为一个元素（如「Wi-Fi、Home-WiFi」），列表更精简，子串匹配照常可用 | 拆出内部文字、图标与箭头，列表较长 |
-
-## WDA 不可用时：HID 后备
-
-只对用 WDA 的设备。连不上 WDA 时，截图、点击、滑动、按键改走 CoreDevice HID。有这些限制：
-
-- 要 iOS 27 及以上（也就是设了 `ICTL_IOS_BACKEND=wda` 的设备）。更早的 iOS 没有这条路线，WDA 重启期间操作会失败。
-- **横屏**：每次触摸前都重新截图核对方向，还要 30 秒内从 WDA 拿到过方向并且和当前一致，否则拒绝触摸，不会猜（守护进程刚重启后就是这样）。截图和按键不受影响。WDA 掉线期间不要把设备翻到另一侧，等它恢复再翻。
-- **屏幕尺寸**：WDA 不可用、又没有这台设备的尺寸记录时，点击和滑动报错。等 WDA 起来一次，或设 [`SCREEN_W`/`SCREEN_H`](./configuration#高级)。
-- **不会重做**：请求已经发给 WDA、连接才断开或响应不完整时，不退到 HID，因为动作可能已经做了，重做会点两次、输两遍。工具会报错，agent 要先截图确认再决定。
+- **屏幕外的列表行**不列出，须先滚动（可用 `iphone_scroll_collect` 或 `iphone_tap_element` + `scroll`）。
+- **文字输入**一律经剪贴板粘贴，守护进程自动点「允许粘贴」并在核对后还原剪贴板；`replace: true` 失败时保留原文。
+- **元素粒度**：常将列表整行合并为一个元素（如「Wi-Fi、Home-WiFi」），子串匹配照常可用。
+- **不会重做**：请求已经发到手机、连接才断开时不重做，因为动作可能已经做了。工具会报错，agent 要先截图确认再决定。
 
 ## AI 任务里：`iphone_confirm`
 

@@ -27,7 +27,7 @@ UNCHANGED = T("界面和操作前一样", "the screen is the same")
 APPEARED = T("已出现", "Appeared")
 NO_KEYBOARD = T("屏幕上没有键盘", "No keyboard on screen")
 AFTER = T("操作后的界面", "after the action")
-UNAVAILABLE = T("WDA 不可用", "WDA unavailable")  # the phone can't be controlled right now: not an answer to the call
+UNAVAILABLE = T("手机还没准备好", "The phone isn't ready yet") + T("手机未连接", "The phone isn't connected")  # the phone can't be controlled right now: not an answer to the call
 MANUAL_UNLOCK = T("需要人工解锁", "unlock it by hand")
 
 
@@ -94,7 +94,7 @@ def tabs(text: str) -> list[Element]:
     """找水平相邻的一组标签按钮，不按文字或顶部/底部位置判断。
 
     iPad 的工具栏按钮和标签可能在同一行，必须先按间距分组，不能把远处的编辑/添加算作标签。
-    每组至少三个按钮且仅一个 value=1；原生未选中时为 0，WDA 则可能不返回 value。
+    每组至少三个按钮且仅一个 value=1；未选中时为 0。
     """
     rows: dict[tuple[float, float], list[Element]] = {}
     for e in elements(text):
@@ -129,7 +129,7 @@ class Device:
     apps: dict[str, str] = field(default_factory=dict)  # bundle ID → the name the phone shows
 
     def line(self) -> str:
-        how = "native" if self.native else "WDA"
+        how = "native" if self.native else "not controlled"
         return f"{self.model}, iOS {self.ios}, {self.w:g}x{self.h:g} pt, {how}, {self.udid}"
 
     def name(self, bundle: str) -> str:

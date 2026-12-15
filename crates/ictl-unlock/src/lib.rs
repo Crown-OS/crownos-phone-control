@@ -1,7 +1,7 @@
 //! 锁屏自动解锁（默认关闭，需显式配置密码文件）。
 //!
 //! 规则来自 toolkit 实测，之后按 iOS 26/27 的 iPhone、iPad 真机补充（以下是现行规则）：
-//! 1. 先读 `/wda/locked`，没锁直接返回；WDA 不可用也直接返回（交给后面的调用去报错）
+//! 1. 先问手机锁没锁，没锁直接返回；手机连不上也直接返回（交给后面的调用去报错）
 //! 2. 每轮固定：按 Home → 等 1.0s → 底部上滑 → 等 1.5s。不以「树里有键盘」判断：键盘收起时按键元素也常驻树中。
 //!    有 Touch ID 的机型上滑后是「触控 ID」提示，先点「使用密码」再等 1.5s 调出键盘。
 //!    有 Home 键的 iPhone（iOS 27 原生控制）锁屏有通知时上滑会拉出通知中心，第 2 轮起仍无键盘和密码栏时经 HID 键盘按空格再等 1.5s 调出。
@@ -9,7 +9,7 @@
 //! 3. 读密码栏「共N位数，已输入M位」：总位数和配置不符一位都不输；有残留输入先用右下角删除键逐位删到 0
 //!    （iOS 27 上 Home 不会清空残留），删不掉就下一轮
 //! 4. 每位一个独立 W3C 手势（按下 80ms），按完核对已输入位数正好 +1，不符立即停——确定没凑满整串的不算输错；
-//!    多记一下凑满、密码栏归零或消失，按「可能已提交」去确认。多位合成一个手势会漏键；`/wda/tap` 在锁屏上每次约 2.9 秒，太慢
+//!    多记一下凑满、密码栏归零或消失，按「可能已提交」去确认。多位合成一个手势会漏键；`/phone/tap` 在锁屏上每次约 2.9 秒，太慢
 //! 5. 解锁期间 waitForIdleTimeout=1、animationCoolOffTimeout=0.2（0 会唤醒失败），结束后恢复
 //! 6. 第一位没生效可以重来（最多 3 轮）。从第 2 位起先写这台设备的停用记录（落盘后才输，`disable.rs`），确认解开
 //!    或确认没凑满才撤掉：整串输完仍锁着、中途出错、进程被杀、断电都保持停用，直到人工清除。只停用出错的那台。
@@ -26,10 +26,10 @@ mod disable;
 
 pub use disable::{DeviceFlag, DisableStore, Migration, Reset};
 
-/// Why a step on the screen didn't happen. Each holds the error as it came (WDA's, the daemon's), shown as it is
+/// Why a step on the screen didn't happen. Each holds the error as it came (the phone's, the daemon's), shown as it is
 #[derive(Debug, thiserror::Error)]
 pub enum ScreenError {
-    /// The phone can't be reached to look (WDA down, no tunnel): unlocking takes it for not locked and leaves the
+    /// The phone can't be reached to look (no tunnel): unlocking takes it for not locked and leaves the
     /// error to the next call
     #[error(transparent)]
     Unavailable(Box<dyn std::error::Error + Send + Sync>),
@@ -54,26 +54,26 @@ pub struct LockCheck {
     pub tree: Option<elements::Source>,
 }
 
-/// What unlocking needs of the phone. WebDriverAgent implements it (`wda.rs`); the daemon's native path (iOS 27
-/// without WDA: HID, remoteAXService, lockdown) implements it too. Each says what its errors are ([`ScreenError`])
+/// What unlocking needs of the phone. The daemon's native path (HID, remoteAXService, lockdown) implements it. It
+/// says what its errors are ([`ScreenError`])
 #[allow(async_fn_in_trait)]
 pub trait Screen {
     /// The waits [`Self::quick_waits`] changed, to restore
     type Waits;
-    /// Whether the phone says it is locked, cheaply (WDA: `/wda/locked`)
+    /// Whether the phone says it is locked, cheaply (lockdown's PasswordProtected)
     async fn reports_locked(&mut self) -> ScreenResult<bool>;
     /// Whether a "not locked" from [`Self::reports_locked`] can be believed without a look at the screen
     fn lock_state_trusted(&self) -> bool;
-    /// The lock state checked against the screen, with the element tree it read (WDA: `WdaClient::check_lock`)
+    /// The lock state checked against the screen, with the element tree it read
     async fn check_lock(&mut self, reported: Option<bool>, strict: bool) -> ScreenResult<LockCheck>;
     /// Shorter waits for the duration of unlocking; returns what to restore
     async fn quick_waits(&mut self) -> ScreenResult<Option<Self::Waits>>;
     async fn restore_waits(&mut self, to: Self::Waits) -> ScreenResult<()>;
-    /// Home, to wake the screen. `round` counts the attempts: WDA alternates two ways of pressing it
+    /// Home, to wake the screen. `round` counts the attempts
     async fn press_home(&mut self, round: u32) -> ScreenResult<()>;
     /// Space on a hardware keyboard. On a Home-button iPhone with notifications on the lock screen, the swipe up opens
     /// Notification Center and the next Home press only closes it (iPhone SE 3, iOS 27.2.1); a keyboard key brings up the
-    /// keypad. Returns `true` when Space was sent, or `false` where there is no keyboard (WDA default) so the caller
+    /// keypad. Returns `true` when Space was sent, or `false` where there is no keyboard (the default) so the caller
     /// skips the settle wait and follow-up element read
     async fn key_space(&mut self) -> ScreenResult<bool> {
         Ok(false)
@@ -85,7 +85,7 @@ pub trait Screen {
     /// The passcode field's (total, entered) digits
     async fn passcode_field(&mut self) -> ScreenResult<Option<(u32, u32)>>;
     /// Reading the screen is cheap even while it animates: after the swipe up the keypad is looked for every 0.2 s
-    /// instead of waiting [`Timing::swipe_settle`] out. Not through WDA, whose queries wait for the animations (#3)
+    /// instead of waiting [`Timing::swipe_settle`] out
     fn reads_cheaply(&self) -> bool {
         false
     }
@@ -161,7 +161,7 @@ pub struct UnlockConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// 本来就没锁，或 WDA 不可用（不处理）
+    /// 本来就没锁，或手机连不上（不处理）
     NotLocked,
     Unlocked,
 }
@@ -177,23 +177,23 @@ impl UnlockConfig {
 }
 
 /// 未锁屏直接返回；否则按规则解锁
-pub async fn ensure_unlocked<D: Screen>(wda: &mut D, cfg: &UnlockConfig) -> Result<Outcome> {
-    // 先只问 WDA：确定没锁就直接返回，日常操作不多发请求
-    let reported = match wda.reports_locked().await {
+pub async fn ensure_unlocked<D: Screen>(phone: &mut D, cfg: &UnlockConfig) -> Result<Outcome> {
+    // 先只问手机：确定没锁就直接返回，日常操作不多发请求
+    let reported = match phone.reports_locked().await {
         Ok(v) => v,
         Err(ScreenError::Unavailable(_)) => return Ok(Outcome::NotLocked),
         Err(e) => return Err(e.into()),
     };
-    if !reported && wda.lock_state_trusted() {
+    if !reported && phone.lock_state_trusted() {
         return Ok(Outcome::NotLocked);
     }
     let code = passcode(cfg);
-    // WDA 说锁了且能自动解锁：不先核对（熄屏锁屏时第一个无障碍查询要等约 8 秒），直接进解锁流程——第一步按 Home
-    // 唤醒屏幕；若其实是通知中心（WDA 误报），Home 会收起它，随后核对为未锁屏，一位都不输。
-    // 其余情况先核对，不动等待设置：不能自动解锁时免得把通知中心报成「需要人工解锁」，WDA 说没锁时确认一次就可信了。
-    // 核对也拿不准（锁屏样式的界面，WDA 说没锁）时：能自动解锁就进解锁流程，理由同上；不能就按没锁处理
+    // 手机说锁了且能自动解锁：不先核对（熄屏锁屏时第一个无障碍查询要等约 8 秒），直接进解锁流程——第一步按 Home
+    // 唤醒屏幕；若其实是通知中心（误报），Home 会收起它，随后核对为未锁屏，一位都不输。
+    // 其余情况先核对，不动等待设置：不能自动解锁时免得把通知中心报成「需要人工解锁」，手机说没锁时确认一次就可信了。
+    // 核对也拿不准（锁屏样式的界面，手机说没锁）时：能自动解锁就进解锁流程，理由同上；不能就按没锁处理
     if !(reported && code.is_ok()) {
-        match wda.check_lock(Some(reported), false).await {
+        match phone.check_lock(Some(reported), false).await {
             Ok(c) if !c.locked && !(c.uncertain && code.is_ok()) => return Ok(Outcome::NotLocked),
             Ok(_) => {}
             Err(ScreenError::Unavailable(_)) => return Ok(Outcome::NotLocked),
@@ -201,15 +201,12 @@ pub async fn ensure_unlocked<D: Screen>(wda: &mut D, cfg: &UnlockConfig) -> Resu
         }
     }
     let code = code?;
-    let restore = wda.quick_waits().await?;
-    let r = unlock(wda, cfg, code.as_bytes()).await;
+    let restore = phone.quick_waits().await?;
+    let r = unlock(phone, cfg, code.as_bytes()).await;
     if let Some(restore) = restore
-        && let Err(e) = wda.restore_waits(restore).await
+        && let Err(e) = phone.restore_waits(restore).await
     {
-        tracing::warn!(
-            "{}",
-            ictl_l10n::log_trf!("恢复 WDA 等待设置失败：{e}", "Restoring the WDA wait settings failed: {e}")
-        );
+        tracing::warn!("{}", ictl_l10n::log_trf!("恢复等待设置失败：{e}", "Restoring the wait settings failed: {e}"));
     }
     r
 }
@@ -228,22 +225,27 @@ fn passcode(cfg: &UnlockConfig) -> Result<String> {
     Ok(code)
 }
 
-async fn press<D: Screen>(wda: &mut D, at: (i64, i64), t: &Timing) -> Result<()> {
-    Ok(wda.tap(at.0 as f64, at.1 as f64, t.key_press_ms).await?)
+async fn press<D: Screen>(phone: &mut D, at: (i64, i64), t: &Timing) -> Result<()> {
+    Ok(phone.tap(at.0 as f64, at.1 as f64, t.key_press_ms).await?)
 }
 
-async fn read_passcode_field<D: Screen>(wda: &mut D, els: &[elements::Element]) -> ScreenResult<Option<(u32, u32)>> {
+async fn read_passcode_field<D: Screen>(phone: &mut D, els: &[elements::Element]) -> ScreenResult<Option<(u32, u32)>> {
     match elements::passcode_field(els) {
         Some(f) => Ok(Some(f)),
-        None => wda.passcode_field().await,
+        None => phone.passcode_field().await,
     }
 }
 
 /// 用删除键把 `entered` 位残留删到 0；找不到删除键或某次没删掉返回 false（这轮作废，一位没输）
-async fn clear_residual<D: Screen>(wda: &mut D, delete: Option<(i64, i64)>, entered: u32, t: &Timing) -> Result<bool> {
+async fn clear_residual<D: Screen>(
+    phone: &mut D,
+    delete: Option<(i64, i64)>,
+    entered: u32,
+    t: &Timing,
+) -> Result<bool> {
     let Some(del) = delete else { return Ok(false) };
     for left in (0..entered).rev() {
-        if tap_key(wda, del, left as i64 + 1, t).await? != left as i64 {
+        if tap_key(phone, del, left as i64 + 1, t).await? != left as i64 {
             return Ok(false);
         }
     }
@@ -252,11 +254,11 @@ async fn clear_residual<D: Screen>(wda: &mut D, delete: Option<(i64, i64)>, ente
 
 /// 按一下键（数字或删除），等密码栏已输入位数离开 `before`；返回最后读到的位数（读不到密码栏为 -1）。
 /// 只认「变了」不认方向：删除键是变少，数字键是变多，按键被记成两下时会多变一位
-async fn tap_key<D: Screen>(wda: &mut D, at: (i64, i64), before: i64, t: &Timing) -> Result<i64> {
-    press(wda, at, t).await?;
+async fn tap_key<D: Screen>(phone: &mut D, at: (i64, i64), before: i64, t: &Timing) -> Result<i64> {
+    press(phone, at, t).await?;
     let deadline = tokio::time::Instant::now() + t.key_confirm;
     loop {
-        let got = wda.passcode_field().await?.map(|f| f.1 as i64).unwrap_or(-1);
+        let got = phone.passcode_field().await?.map(|f| f.1 as i64).unwrap_or(-1);
         // 读不到密码栏可能只是动画中，等到超时再算
         if (got >= 0 && got != before) || tokio::time::Instant::now() >= deadline {
             return Ok(got);
@@ -283,10 +285,10 @@ enum Attempt {
     Swallowed(u32),
 }
 
-async fn unlock<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) -> Result<Outcome> {
+async fn unlock<D: Screen>(phone: &mut D, cfg: &UnlockConfig, code: &[u8]) -> Result<Outcome> {
     let mut retries_left = SWALLOWED_RETRIES;
     loop {
-        match unlock_once(wda, cfg, code).await? {
+        match unlock_once(phone, cfg, code).await? {
             Attempt::Unlocked => return Ok(Outcome::Unlocked),
             Attempt::Swallowed(n) if retries_left > 0 => {
                 retries_left -= 1;
@@ -304,7 +306,7 @@ async fn unlock<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) -> Resu
     }
 }
 
-async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) -> Result<Attempt> {
+async fn unlock_once<D: Screen>(phone: &mut D, cfg: &UnlockConfig, code: &[u8]) -> Result<Attempt> {
     let t = &cfg.timing;
     let digit = |i: usize| (code[i] - b'0') as usize;
     let len = code.len() as u32;
@@ -315,11 +317,11 @@ async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) ->
         // 熄屏锁屏刚唤醒时上滑偶尔卡十几秒后报 `point.x != INFINITY`（WDA 还拿不到界面尺寸）：一位没输，算这轮落空重来。
         // 唤醒后才问方向（iPad 横竖屏的上滑位置、键位换算都靠它）：熄屏时的第一个无障碍查询要等约 8 秒
         let woke = async {
-            wda.press_home(round).await?;
+            phone.press_home(round).await?;
             tokio::time::sleep(t.wake_settle).await;
-            let view = wda.view().await?;
+            let view = phone.view().await?;
             let (cx, h) = (view.screen.width / 2.0, view.screen.height);
-            wda.swipe((cx, h - 8.0), (cx, h * 0.45), 250).await?;
+            phone.swipe((cx, h - 8.0), (cx, h * 0.45), 250).await?;
             Ok::<_, ScreenError>(view)
         }
         .await;
@@ -337,11 +339,11 @@ async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) ->
             }
             Err(other) => return Err(other.into()),
         };
-        if wda.reads_cheaply() {
+        if phone.reads_cheaply() {
             let deadline = tokio::time::Instant::now() + t.swipe_settle;
             loop {
                 tokio::time::sleep(t.poll.min(Duration::from_millis(200))).await;
-                let els = wda.elements().await?;
+                let els = phone.elements().await?;
                 if (elements::keypad(&els).is_some() && elements::passcode_field(&els).is_some())
                     || tokio::time::Instant::now() >= deadline
                 {
@@ -351,7 +353,7 @@ async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) ->
         } else {
             tokio::time::sleep(t.swipe_settle).await;
         }
-        let check = wda.check_lock(None, false).await?;
+        let check = phone.check_lock(None, false).await?;
         // 按过 Home、上滑之后还是认不出的锁屏样式界面：不算解开，接着找键盘（找不到就重来一轮）
         if !check.locked && !check.uncertain {
             return Ok(Attempt::Unlocked);
@@ -361,31 +363,31 @@ async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) ->
         // 缺键盘或密码栏时再取一次（真机上这样省掉一整轮，约 4.5 秒）
         let mut els = match &check.tree {
             Some(src) => elements::Tree::of(src, view).elements,
-            None => wda.elements().await?,
+            None => phone.elements().await?,
         };
         if check.tree.is_some() && (elements::keypad(&els).is_none() || elements::passcode_field(&els).is_none()) {
-            els = wda.elements().await?;
+            els = phone.elements().await?;
         }
         // Touch ID 机型：点「使用密码」调出键盘。不是数字键，点了不会算输错
         if elements::keypad(&els).is_none()
             && let Some(at) = elements::use_passcode_button(&els)
         {
-            press(wda, at, t).await?;
+            press(phone, at, t).await?;
             tokio::time::sleep(t.swipe_settle).await;
-            els = wda.elements().await?;
+            els = phone.elements().await?;
         }
         // 有 Home 键的 iPhone（iOS 27 原生控制）：锁屏上有通知时，上滑拉出的是通知中心（「按下主屏幕按钮以解锁」），
         // 下一轮的 Home 只把它收起、上滑又拉出来，轮轮都没有键盘和密码栏；硬件键盘按一下空格可以调出（iPhone SE 3、
         // iOS 27.2.1 实测）。锁屏干净时第 2 轮的 Home 本身就调出键盘，所以第 1 轮不按，免得多等（实测每次多约 3.5 秒）。
         // 密码栏已经在屏幕上时也不按（避免向已有密码栏送入按键），只在既没键盘也没密码栏时按空格
-        let mut field = read_passcode_field(wda, &els).await?;
+        let mut field = read_passcode_field(phone, &els).await?;
         if round > 0 && elements::keypad(&els).is_none() && field.is_none() {
-            match wda.key_space().await {
+            match phone.key_space().await {
                 Ok(true) => {
                     tracing::debug!("unlock round {round}: no keypad or passcode field, pressed keyboard Space");
                     tokio::time::sleep(t.swipe_settle).await;
-                    els = wda.elements().await?;
-                    field = read_passcode_field(wda, &els).await?;
+                    els = phone.elements().await?;
+                    field = read_passcode_field(phone, &els).await?;
                 }
                 Ok(false) => {}
                 Err(e @ ScreenError::Step(_)) => {
@@ -413,11 +415,11 @@ async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) ->
             return Err(UnlockError::LengthMismatch { expected: total, configured: len });
         }
         // 有残留输入：iOS 27 上 Home 不会清空，用右下角「删除」逐位删掉，每删一位核对一次
-        if entered != 0 && !clear_residual(wda, elements::delete_key(&els, &pad), entered, t).await? {
+        if entered != 0 && !clear_residual(phone, elements::delete_key(&els, &pad), entered, t).await? {
             continue;
         }
         // 第一位不可能凑满整串（至少 4 位），出什么情况都不算输错
-        match tap_key(wda, pad[digit(0)], 0, t).await? {
+        match tap_key(phone, pad[digit(0)], 0, t).await? {
             1 => {
                 keys = Some(pad);
                 break;
@@ -439,7 +441,7 @@ async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) ->
             "entering the passcode, result not confirmed (if this persists: the last attempt failed midway or the process exited)"
         ),
     )?;
-    let verdict = enter_rest(wda, cfg, &pad, code).await;
+    let verdict = enter_rest(phone, cfg, &pad, code).await;
     let clear = || match cfg.disabled.clear() {
         Ok(()) => true,
         Err(e) => {
@@ -488,7 +490,7 @@ async fn unlock_once<D: Screen>(wda: &mut D, cfg: &UnlockConfig, code: &[u8]) ->
 
 /// 输第 2 位到最后一位并确认结果。出错直接返回（调用方保留停用标记）
 async fn enter_rest<D: Screen>(
-    wda: &mut D,
+    phone: &mut D,
     cfg: &UnlockConfig,
     pad: &[(i64, i64); 10],
     code: &[u8],
@@ -498,7 +500,7 @@ async fn enter_rest<D: Screen>(
     let key = |i: usize| pad[(code[i] - b'0') as usize];
     let mut last_pressed = true;
     for n in 2..len {
-        let got = tap_key(wda, key(n as usize - 1), n as i64 - 1, t).await?;
+        let got = tap_key(phone, key(n as usize - 1), n as i64 - 1, t).await?;
         if got == n as i64 {
             continue;
         }
@@ -522,13 +524,13 @@ async fn enter_rest<D: Screen>(
         break;
     }
     if last_pressed {
-        press(wda, key(code.len() - 1), t).await?;
+        press(phone, key(code.len() - 1), t).await?;
     }
     let deadline = tokio::time::Instant::now() + t.unlock_confirm;
     loop {
         tokio::time::sleep(t.poll).await;
         // 严格判断：核对出错一律当仍锁着继续等，宁可多停用一次也不把错误密码当成解开
-        if let Ok(c) = wda.check_lock(None, true).await
+        if let Ok(c) = phone.check_lock(None, true).await
             && !c.locked
         {
             return Ok(Verdict::Unlocked);
@@ -538,7 +540,7 @@ async fn enter_rest<D: Screen>(
         }
     }
     // 仍锁着。最后一位被吞时密码栏停在 len-1 位，说明根本没提交，不算输错，可清残留后重试一次
-    if last_pressed && matches!(wda.passcode_field().await, Ok(Some((_, e))) if e == len - 1) {
+    if last_pressed && matches!(phone.passcode_field().await, Ok(Some((_, e))) if e == len - 1) {
         return Ok(Verdict::Swallowed(len));
     }
     Ok(Verdict::Wrong)

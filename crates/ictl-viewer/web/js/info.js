@@ -68,7 +68,7 @@ function stageNote() {
       return `${esc(name)} ${esc(tr('还没设置好（配对、开发者模式）。在终端运行'))} <code>iphone-control setup --reconfigure</code>${esc(tr('，选「手机」。'))}`;
     case 'NeedsNewerIos': return esc(d.state_text || tr('只能控制 iOS 27 及以上：请更新设备。'));
     case 'Preparing':
-      // 原生控制（iOS 27 起不用 WDA）：只要挂开发者镜像、连无障碍服务
+      // 原生控制（iOS 27 及以上）：挂开发者镜像、连无障碍服务；手机一直不应答时 last_error 里说要重新配对
       if (d.last_error) return `${esc(name)}${esc(tr('：准备设备失败，会自动重试'))}<br><span class="stage-err">${esc(d.last_error)}</span>`;
       return esc(tr('正在准备设备（挂载开发者镜像、连接无障碍服务）…'));
     case 'NeedsUnlock': return esc(tr('设备重启后还没解锁过，在设备上手动解锁一次，画面就会出来。'));

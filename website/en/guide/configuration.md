@@ -28,7 +28,7 @@ iphone-control service restart
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HTTP_PROXY` / `HTTPS_PROXY` | direct | Proxy for Apple, anisette, Developer Disk Image and notification traffic |
+| `HTTP_PROXY` / `HTTPS_PROXY` | direct | Proxy for Apple's signing server (TSS) and notification traffic |
 | `IPHONE_CONTROL_LANG` | system locale | Language: `zh` or `en`. When unset, follows the system locale (`LC_ALL`, `LC_MESSAGES`, `LANG`, plus `LANGUAGE` when `LANG` is neither `C` nor `POSIX`: `zh*` for Simplified Chinese, otherwise English). Applies to tool descriptions and results, CLI output, logs and notifications. The MCP server and the CLI each send their own setting and the daemon answers in it; logs and notifications follow the daemon's own setting. See the note below the table |
 | `IPHONE_CONTROL_DEV_TOOLS` | off | `1` adds the [developer tools](./tools#developer-tools-opt-in) to the MCP server: logs, crash reports, installing and removing apps, and Web Inspector (JavaScript in web pages and WebViews). See [Security](./security) for the risks. See the note below the table |
 | `IPHONE_CONTROL_INSTANCE` | empty | Like `--instance`: the named instance (one daemon per device, registered by `instance add`) the CLI and the MCP server use; without it the default instance. `daemon` and `viewer` don't take it, only `--instance` on their command line (the default instance's services read the shared settings too) |
@@ -43,7 +43,7 @@ iphone-control service restart
 | `IPHONE_CONTROL_VIEWER_TLS` | `auto` | The viewer's HTTPS, like `--tls`: `auto` turns it on when open to the network or given a certificate; `on`, `off`. `http://127.0.0.1` on this machine always works |
 | `IPHONE_CONTROL_VIEWER_TLS_CERT`, `IPHONE_CONTROL_VIEWER_TLS_KEY` | empty | The viewer's own certificate and key (PEM), like `--tls-cert`, `--tls-key`; without them a self-signed one made on this machine |
 | `IPHONE_CONTROL_VIEWER_MCP` | `on` | MCP over HTTP on the viewer's port (`/mcp`), like `--mcp`; `off` turns it off |
-| `IPHONE_CONTROL_VIEWER_CODEC` | `auto` | The control page's picture: `auto` uses the phone's own video (HEVC) on iOS 27 and later, else H.264 (on macOS with VideoToolbox directly, on Linux when ffmpeg is installed), GPU encoding first; `device` only the phone's own video, MJPEG where it can't be used; `mjpeg` only MJPEG; or name one of `nvenc`, `vaapi`, `qsv`, `v4l2m2m`, `videotoolbox`, `x264`. `iphone-control viewer` says which one it uses when it starts, see [CLI](./cli#viewer-picture) |
+| `IPHONE_CONTROL_VIEWER_CODEC` | `auto` | The control page's picture: `auto` uses the phone's own video (HEVC), transcoded to H.264 for a browser that can't decode HEVC (on Linux when ffmpeg is installed), GPU encoding first; `device` only the phone's own video; or name one of `nvenc`, `vaapi`, `qsv`, `v4l2m2m`, `videotoolbox`, `x264`. `iphone-control viewer` says which one it uses when it starts, see [CLI](./cli#viewer-picture) |
 | `IPHONE_CONTROL_VIEWER_QP` | `20` | H.264 quality, 1 to 51: lower is sharper and larger. `20` looks like the source in normal use; `24` saves about a third of the traffic, small text blurs a little while scrolling fast |
 | `IPHONE_CONTROL_CODEX_MODEL`, `IPHONE_CONTROL_CODEX_EFFORT` | empty | The model and reasoning effort (such as `high`) of tasks the control page gives to Codex; Codex's own defaults when not set. These tasks don't read `~/.codex/config.toml`, so they are set here |
 | `IPHONE_CONTROL_CODEX_BASE_URL`, `IPHONE_CONTROL_CODEX_API_KEY` | empty | A model service of your own for these tasks: its address (compatible with the OpenAI Responses API, such as `http://127.0.0.1:8317/v1`) and its key. With an address the Codex login isn't used; the key is only used together with an address |
@@ -71,9 +71,9 @@ Notification variables: see [Notifications](./notifications).
 
 | Variable | Meaning |
 |---|---|
-| `ICTL_DDI_DIR` | Another directory for the Developer Disk Image that you took from your own Xcode. Nothing is ever downloaded, and the daemon never changes or deletes these files; the error names any missing file. iOS 17–18 take the classic personalized image (`BuildManifest.plist`, `Image.dmg`, `Image.dmg.trustcache`). When unset, `ddi/` in the data directory is used (`ddi/personalized/` for iOS 17–18), which `scripts/extract-ddi-from-xcode.py` fills. See [docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md) |
-| `SCREEN_W` / `SCREEN_H` | Screen size in points for the HID fallback, used only while WDA is down and there is no record of this device's size: WDA has never connected, or you switched to a device without one. It applies to every device, so take care with several |
-| `ICTL_LOG` | Log filter, e.g. `info,ictl_wda::http=debug` logs every WDA request with its duration |
+| `ICTL_DDI_DIR` | Another directory for the Developer Disk Image that you took from your own Xcode. Nothing is ever downloaded, and the daemon never changes or deletes these files; the error names any missing file. When unset, `ddi/` in the data directory is used, which `scripts/extract-ddi-from-xcode.py` fills. **Please verify the Xcode license (EULA) for your specific use case.** See [docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md) |
+| `SCREEN_W` / `SCREEN_H` | Screen size in points, used only while there is no record of this device's size yet (the screen has never been read). It applies to every device, so take care with several |
+| `ICTL_LOG` | Log filter, e.g. `info,ictl_device=debug` logs each device request |
 | `ICTL_FFMPEG` | Path to ffmpeg (the control page's H.264 picture; on macOS only the fallback for VideoToolbox). By default it is looked up on `PATH`, and on macOS in Homebrew's places too |
 
 ## Directories and control socket

@@ -1,7 +1,7 @@
 //! 接着多台设备时：列出来、选一台控制。
 //!
-//! 同一时间只控制一台（一个 WDA 会话、一把设备锁）。选哪台见 [`crate::machine::pick_device`]：
-//! 选定了就只认那一台；没选定时正在控制的那台一直用到它断开。切换时拆掉上一台的会话，在新的一台上拉起 WDA
+//! 同一时间只控制一台（一套会话、一把设备锁）。选哪台见 [`crate::machine::pick_device`]：
+//! 选定了就只认那一台；没选定时正在控制的那台一直用到它断开。切换时拆掉上一台的会话，在新的一台上准备原生控制
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};

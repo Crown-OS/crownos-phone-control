@@ -1000,7 +1000,7 @@ async fn native_launch_closes_ax_and_waits_launch_quiet_before_polling() {
         events: Vec::new(),
     };
     let r = run_native_launch("com.apple.mobiletimer", &mut ops).await.unwrap();
-    assert!(matches!(r, ictl_wda::Launch::Foreground), "{r:?}");
+    assert!(matches!(r, crate::tools::Launch::Foreground), "{r:?}");
     assert_eq!(
         ops.events,
         vec![
@@ -1022,7 +1022,7 @@ async fn native_launch_closes_ax_and_waits_launch_quiet_before_polling() {
         events: Vec::new(),
     };
     let r = run_native_launch("com.apple.mobiletimer", &mut ops).await.unwrap();
-    assert!(matches!(r, ictl_wda::Launch::Foreground), "{r:?}");
+    assert!(matches!(r, crate::tools::Launch::Foreground), "{r:?}");
     assert_eq!(
         ops.events,
         vec![
@@ -1047,7 +1047,7 @@ async fn native_launch_closes_ax_and_waits_launch_quiet_before_polling() {
         events: Vec::new(),
     };
     let r = run_native_launch("com.apple.mobiletimer", &mut ops).await.unwrap();
-    assert!(matches!(r, ictl_wda::Launch::Foreground), "{r:?}");
+    assert!(matches!(r, crate::tools::Launch::Foreground), "{r:?}");
     assert_eq!(
         ops.events,
         vec![

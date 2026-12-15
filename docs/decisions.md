@@ -2,12 +2,14 @@
 
 格式：背景 → 决定 → 理由 → 代价/何时重新评估。
 
+> **本分支（CrownOS）**：只控制 iOS 27 及以上，经原生控制（见 [D29](#d29本分支只控制-ios-27-及以上删除-webdriveragent-路线2026-12-15)）。下面标「已被 D29 取代」的条目是上游的历史记录，留着只为说明当时的理由，不再适用。
+
 ## D1：基于 idevice，而不是从协议层自己写
 
 - **决定**：设备通讯全部基于 `idevice`。版本用 `[patch.crates-io]` 指向我们维护的 fork [Derrors/idevice](https://github.com/Derrors/idevice) 的 tag（现为 `v0.1.68-9`）以及用户态 TCP 栈 fork [Derrors/jktcp](https://github.com/Derrors/jktcp)（现为 `v0.1.8-3`）：上游之上加我们自己的修复与性能加固，按 `v<上游版本>-<N>` 打 tag，Cargo.lock 锁住提交。2026-11-30 之前锁的是上游 master 的 `89702099`（0.1.68 发版代码的 cryptexd install 会挂住，修复在 master、未发版），fork 包含它。
 - **理由**：它已覆盖我们需要的全部能力：usbmuxd、lockdown、CoreDeviceProxy 用户态隧道、RSD、cryptexd 个性化镜像安装、universalhidservice/indigo HID、screencaptureservice、XCTest 启动 WDA、WDA 客户端；MIT；StikDebug、CrossCode 等在生产中使用；Impactor 也依赖它，和签名部分同源。
 - **代价**：0.2.0 之前每个小版本都可能有破坏性变更；主要一人维护；fork 要自己跟上游同步；`tss` 自述部分支持、TCP 栈自述 "naive"。
-- **重新评估**：spike 第 4、5 项不过时（已全部通过，见 [spike-results](dev/archive/spike-results.md)）。
+- **重新评估**：spike 第 4、5 项不过时（已全部通过，见 spike-results（上游笔记，本分支已删））。
 
 ## D2：守护进程独占设备，MCP 是薄客户端
 
@@ -15,7 +17,7 @@
 - **理由**：MCP 进程每个会话一个、短命、可能并发；HID 事件要求显示媒体流同时存在；WDA 只能有一个 runner。toolkit 每条 HID 命令重建隧道要 3～5 秒。
 - **代价**：多一层协议。
 
-## D3：WDA 不在本机监听端口
+## D3：不在本机监听端口（WDA 部分已被 D29 取代）
 
 - **决定**：用 idevice 的 provider 直连设备端口访问 WDA；外部工具需要时显式开 bridge，只绑 127.0.0.1。
 - **理由**：WDA 没有认证；toolkit 早期用 `ios forward` 监听了所有网卡，局域网内任何人都能控制手机。
@@ -24,7 +26,7 @@
 - **补充（2026-11-13，后来）**：上一条的两个代价都去掉了。`--lan` 时同一个端口也讲 HTTPS（按连接的第一个字节分辨，默认自签证书、显示指纹，task-control.md 7.3）；所有 HTTP 访问都要登录令牌，**本机也一样**，因为本机上的反向代理（frp、cloudflared 等）会让外来的访问看起来就是 `127.0.0.1`（7.5）。令牌有名字，可以只读（7.6）。默认仍只绑 127.0.0.1，局域网仍要显式开启。
 - **补充（2026-11-24）**：手机一侧也一样。WDA 不设 `USE_IP` 时在手机的所有网卡上监听，手机连着 Wi-Fi 时，局域网里谁都能经 8100 操作手机、经 9100 看画面（HTTP 明文、没有认证）。后台启动 WDA 原来不带环境变量，正是这样。现在启动时都带 `USE_IP=127.0.0.1`（`ictl_wda::runner::WDA_BIND_IP`，WDA 16.15.3 把它同时用在 HTTP 服务和 MJPEG 上）；旧版本启动、还在运行的后台 WDA 不再接上，重新启动一次（`state.json` 的 `loopback_wdas`）。
 
-## D4：WDA 仍然是 Objective-C，在 macOS CI 上编译
+## D4：WDA 仍然是 Objective-C，在 macOS CI 上编译（已被 D29 取代）
 
 - **决定**：不重写 WDA；fork appium/WebDriverAgent，在 GitHub Actions macOS runner 上不签名编译，发布未签名 IPA + sha256。
 - **理由**：WDA 是 XCTest bundle，只能用 Xcode 编译，依赖苹果私有/测试框架；Rust 无法替代。
@@ -38,13 +40,13 @@
 - **代价**：Linux 上要用户自己装 usbmuxd（install.sh 会提示，.deb 自动装上）。
 - **变更（2026-11-10）**：以前在容器里把 usbmuxd 作为子进程看护（`ICTL_MANAGE_USBMUXD`、`ICTL_USBMUXD_BIN`），还要处理容器没有 udev 的热插拔（数 sysfs，台数对不上就重启它）。去掉 Docker 后这部分删了，见 D14。
 
-## D6：签名组件 vendor 而不是 git 依赖
+## D6：签名组件 vendor 而不是 git 依赖（已被 D29 取代）
 
 - **决定**：把 Impactor 的 `plume_core`、`plume_store`、`omnisette` 和打过补丁的 apple-codesign vendor 进本仓库。`plume_utils` 不 vendor：需要的 bundle 逻辑改写进 `crates/ictl-sign/src/bundle.rs`（含 `.xctest` 修复）。
 - **理由**：Impactor 用 `[patch.crates-io]` 把 apple-codesign 指向本地打过补丁的副本；作为 git 依赖引用时，**依赖方 workspace 的 patch 不会生效**，会拿到未打补丁的 apple-codesign。另外需要修 `.xctest` 漏签，还要去掉许可证有问题的可选依赖（见 THIRD_PARTY.md）。
 - **代价**：要定期同步上游；MPL-2.0 文件改动需单独标注。修复同时提 PR 回上游，争取将来改回普通依赖。
 
-## D7：开发者镜像下载由我们负责
+## D7：开发者镜像下载由我们负责（已被 D29 取代）
 
 - **决定**：`ictl-device` 提供 DDI 下载与缓存（来源可配置，默认与 pymobiledevice3 相同），`install_ddi` 只接收本地目录。
 - **理由**：idevice 的 `Cryptex1Assets::load` 只读本地解包目录，不负责下载；苹果文件不能随项目分发。
@@ -162,9 +164,9 @@
 - **补充（2026-11-13，后来）**：这两条都已部分做了。同一台机器上不发控制口令，而是按口令和进程关系（`SO_PEERCRED`）拒绝 Agent 控制自己的任务（task-control.md 5.6）。跨主机时控制台就是 HTTP 控制面：平台用登录令牌开任务、控制任务，Agent 只拿任务口令，`/mcp` 认它，别的接口不认，所以跨主机时执行和控制是真正分开的（7.6、7.7）。
 - **补充（2026-11-13）**：任务范围先做了（task-control.md 5.5）：开任务时限定 App，越界的操作停下来问人。和口令不同，它在同一个用户下也有用：防的是走错路的 Agent，不是有意绕过的程序。拒绝只拒这一步而不结束任务，是因为越界多半是 Agent 误点进了别的 App，让它退回来比整个任务作废更合用；看不出前台 App 时不操作，是和整个任务机制一样出错就停。
 
-## D18：守护进程总在后台启动 WDA，去掉 `ICTL_WDA_DETACHED`（2026-11-15）
+## D18：守护进程总在后台启动 WDA，去掉 `ICTL_WDA_DETACHED`（2026-11-15）（已被 D29 取代）
 
-- **背景**：`ICTL_WDA_DETACHED` 从 0.2.1 起是实验开关（[WDA 依赖调研 8.3](dev/wda-dependency-research.md)）：WDA 在后台启动，守护进程不持有 XCTest 会话。长测：iPhone 15 Pro Max（iOS 27.0.1）上 10 小时、4 小时、2 小时全部成功，重启守护进程接上原来的 WDA，2～4 秒就绪；iPad mini 5（iPadOS 26.7.3）2 小时 58/60 轮，重启 3 次都接上了，但 WDA 卡死 2 次（#103，约 30 秒内发现并重启）。停服务后 WDA 留在手机上、切换设备丢记录这两处在 #124 修好。
+- **背景**：`ICTL_WDA_DETACHED` 从 0.2.1 起是实验开关（WDA 依赖调研 8.3（上游笔记，本分支已删））：WDA 在后台启动，守护进程不持有 XCTest 会话。长测：iPhone 15 Pro Max（iOS 27.0.1）上 10 小时、4 小时、2 小时全部成功，重启守护进程接上原来的 WDA，2～4 秒就绪；iPad mini 5（iPadOS 26.7.3）2 小时 58/60 轮，重启 3 次都接上了，但 WDA 卡死 2 次（#103，约 30 秒内发现并重启）。停服务后 WDA 留在手机上、切换设备丢记录这两处在 #124 修好。
 - **决定**：去掉开关，守护进程总在后台启动 WDA，不再用 XCTest 会话启动它。`WdaRunner::start` 只留给 `debug wda`、`debug e2e`。出了问题再修。
 - **理由**：
   - 守护进程重启、升级、切换设备时 WDA 不中断（重新启动要 10～60 秒），手机锁着也能启动。
@@ -186,7 +188,7 @@
 - **代价**：多了登记、租约、切换协议（准入凭据、选择门闩）、多服务升级的事务；共用目录的写入都要加锁、原子写；不支持改过的 `XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`ICTL_DATA_DIR` 和命名实例一起用；有命名实例时不能降级到 0.3.2。
 - **重新评估**：要在一个页面看所有设备、要设备池调度，或设备多到每台一个进程负担明显时。
 
-## D20：iOS 17～26 的 WDA 也经 Wi-Fi 控制，信任和 USB 上的 WDA 相同（2026-12-03）
+## D20：iOS 17～26 的 WDA 也经 Wi-Fi 控制，信任和 USB 上的 WDA 相同（2026-12-03）（已被 D29 取代）
 
 - **背景**：Wi-Fi 控制（#238）上线时只支持 iOS 27 的原生控制。无线 WDA 的原型已在真机跑通，但评审要求：无线启动或接上 WDA 之前，先确认手机上那个 runner 的代码确实来自校验过的制品，并且连接绑定到这个进程的监听端口。InstallationProxy 的版本、CoreDevice 给的进程号和路径、WDA 的 `/status` 都给不出这种证明，所以当时一律拒绝（`wifi_wda_unverified`）。
 - **决定**：用户接受「无线 WDA 和 USB 上的 WDA 同等信任」（2026-12-03）。经 Wi-Fi 时：
@@ -198,7 +200,7 @@
 - **代价**：换线时 WDA 要在新地址上重新启动，约 10～60 秒，期间低版本没有 HID 后备，读屏、点击都会失败；Wi-Fi 上要一直开着一条隧道。手机上另一个能抢先监听同一地址、同一端口的进程能冒充 WDA，这一点和 USB 上相同。
 - **重新评估**：手机系统提供进程或代码身份的证明，或者 WDA 支持认证时。
 
-## D21：MJPEG 编码补帧改为静止 50 ms 后再触发，以约一帧运动延迟换编码开销（2026-12-06）
+## D21：MJPEG 编码补帧改为静止 50 ms 后再触发，以约一帧运动延迟换编码开销（2026-12-06）（已被 D29 取代）
 
 - **背景**：WDA 走 MJPEG 路线时，ffmpeg 的 `mpjpeg` 输入和硬件/软件解码器会扣住最新一帧等下一帧顶出（`crates/ictl-video/src/ffmpeg.rs` 的 `kicks` 校准）。原来每写入一帧就立刻补写 `kicks` 份副本把它顶出来；WDA 连续刷新时约 25～34 fps（每帧间隔 29～40 ms），导致运动期每帧额外做 `kicks` 次完整 JPEG 解码与 H.264 编码。
 - **方案对比**：
@@ -239,7 +241,7 @@
 
 ## D24：新建纯值类型叶 crate `ictl-types`，从 `ictl-daemon` 拆出 `ictl-tasks` 与 `ictl-imaging`（取代 D22，2026-12-09）
 
-- **背景**：D22 当时以「仅 `ictl-device` 一方受益、维护面与收益不匹配」为由暂不拆 `ictl-types`。2026-12-09 第二轮全量评审发现两个新事实：（1）`ScreenSize` 在 `ictl-ui/src/lib.rs:83` 与 `ictl-protocol/src/snapshot.rs:32` 各定义了一份完全相同的结构，由于 `ictl-ui` 只依赖 `ictl-l10n`，没有公共叶 crate 就无法合并，因此 `ictl-types` 实际服务 `ictl-device`、`ictl-ui`、`ictl-protocol` 三个消费方；（2）`ictl-daemon` 已膨胀至约 35.4k LOC，其中 `tasks/` + `procs.rs`（约 4.6k LOC，零设备依赖的安全核心状态机）与 `imaging.rs`（约 0.9k LOC，引入重编译依赖 `image`/`png`）与设备状态机完全正交。用户明确要求本轮架构优化彻底清债、不留技术债（见 [review-and-refactor-plan-2026-12-v2.md](dev/review-and-refactor-plan-2026-12-v2.md)）。
+- **背景**：D22 当时以「仅 `ictl-device` 一方受益、维护面与收益不匹配」为由暂不拆 `ictl-types`。2026-12-09 第二轮全量评审发现两个新事实：（1）`ScreenSize` 在 `ictl-ui/src/lib.rs:83` 与 `ictl-protocol/src/snapshot.rs:32` 各定义了一份完全相同的结构，由于 `ictl-ui` 只依赖 `ictl-l10n`，没有公共叶 crate 就无法合并，因此 `ictl-types` 实际服务 `ictl-device`、`ictl-ui`、`ictl-protocol` 三个消费方；（2）`ictl-daemon` 已膨胀至约 35.4k LOC，其中 `tasks/` + `procs.rs`（约 4.6k LOC，零设备依赖的安全核心状态机）与 `imaging.rs`（约 0.9k LOC，引入重编译依赖 `image`/`png`）与设备状态机完全正交。用户明确要求本轮架构优化彻底清债、不留技术债（见 review-and-refactor-plan-2026-12-v2.md（上游笔记，本分支已删））。
 - **决定**（用户 2026-12-09 批准）：
   - 新建纯值类型叶 crate `ictl-types` 取代 D22。准入铁律：仅依赖 `serde`、零 I/O、至少被 2 个 crate 使用（承载 `Link`、`DeviceInfo`、`models`、唯一一份 `ScreenSize`、`DisplayGeometry`、`ImageRegion`/`ImageGeometry` 等），去掉 `ictl-device` 对 `ictl-protocol` 的不必要依赖。
   - 从 `ictl-daemon` 拆出正交的 `ictl-imaging`（编译隔离 `image`/`png`）与 `ictl-tasks`（独立错误类型，以公开 API 作为任务治理安全边界）。
@@ -317,3 +319,11 @@
   - 有实际负面影响：开发者模式检查、日志流、崩溃报告这些诊断功能会失去独立于隧道的通道；大流量操作会和交互挤在同一条连接上，隧道一旦出 bug 影响全部功能；`kept.rs` 的错误分类要重写，回归面很大；而且 `kept.rs` 本身一行也删不掉。
 - **代价**：A 路继续维护隧道外的 `StartService` 路径和 `kept.rs` 的三类错误处理；Web Inspector 继续多一次服务 TLS 握手。
 - **重新评估**：苹果收紧或取消网络 lockdown 的 `StartService`；B 路成为主力路线、A 路只剩 USB 兜底；或者 Web Inspector 的连接耗时成为实际痛点（只单独评估这一项）。
+
+## D29：本分支只控制 iOS 27 及以上，删除 WebDriverAgent 路线（2026-12-15）
+
+- **背景**：CrownOS 的分支（`Crown-OS/crownos-phone-control`）只面向 iOS 27 及以上的手机。WebDriverAgent 路线要用 Apple ID 登录、签名、第三方 anisette 服务，还要在手机上装 App；原生控制（D16、`tools/native/`）这些都不要。
+- **决定**：删除 WebDriverAgent、Apple ID 登录与签名（`ictl-wda`、`ictl-sign`、`vendor/`）、iOS 17–18 的经典个性化镜像挂载和 MJPEG 画面。低于 iOS 27 的手机只显示「请先更新手机」。开发者镜像只从用户自己的 Xcode 取（`scripts/extract-ddi-from-xcode.py`，[xcode-ddi.md](xcode-ddi.md)），从不下载。能控制以后，`status`、`doctor`、`setup` 和控制台都提示：请确认 Xcode 许可协议（EULA）是否允许你的具体用途。`idevice` 改用 [Crown-OS/crownos-idevice](https://github.com/Crown-OS/crownos-idevice)：向苹果签名服务（TSS）请求时如实表明身份（`User-Agent: CrownOS-phone-control/1.0`）。开发者镜像查询连续 3 次超时时（实测：一台原本能用的 iPhone 重新配对后才好），`status`、`doctor` 提示重新配对，`setup` 提议重新配对。
+- **理由**：不碰用户的 Apple ID、不签名、手机上不装东西；少一大块要维护的代码和依赖（含 MPL-2.0 的 vendor 代码）。
+- **代价**：iOS 26 及以下的手机不能用这个分支；D3（WDA 部分）、D4、D6、D7、D18、D20、D21 不再适用。
+

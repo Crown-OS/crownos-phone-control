@@ -1,5 +1,7 @@
 # RemotePairing（`remotepairingdeviced`）技术调研与接入评估
 
+> **本分支（CrownOS）**：只控制 iOS 27 及以上，WebDriverAgent 路线已删除（[D29](../decisions.md)）。本文里关于 WDA、Apple ID 签名或 iOS 26 及以下的内容是上游的历史记录，不再适用。
+
 > **调研日期**：2026-12-12  
 > **调研范围**：Apple RemotePairing / `remotepairingdeviced` 协议栈原理、版本演进、开源生态现状，将其接入 `iphone-control` 作为**免数据线首次配对**与**跨网段 / VPN 控机**方案（B 路）的架构设计细节，以及引入收益与是否值得投入的决策分析。  
 > **关联文档**：[Wi-Fi 控制设计](wifi.md)、[iOS 27 原生控制](ios27-native.md)、[架构](../architecture.md)、[关键决策](../decisions.md)（D1、D3、D11、D19、D20、D25、D26）。
@@ -144,7 +146,7 @@
 
 ### 2.2 安全设计与 `Derrors/idevice` 必须补齐的加固项（硬前提）
 
-延续 [D3](../decisions.md#d3wda-不在本机监听端口) 与 [wifi.md 第 4.1 节](wifi.md)「网络上绝不裸信未验证对端」的原则——跨网段场景下流量会经过更多网络节点，认证要求不能低于现有 Wi-Fi A 路。
+延续 [D3](../decisions.md#d3不在本机监听端口wda-部分已被-d29-取代) 与 [wifi.md 第 4.1 节](wifi.md)「网络上绝不裸信未验证对端」的原则——跨网段场景下流量会经过更多网络节点，认证要求不能低于现有 Wi-Fi A 路。
 
 #### 加固项 1：补齐 Pair-Verify 双向认证（阻断局域网/跨网段 MITM）
 
@@ -208,7 +210,7 @@
 1. **候选 1：查 `RsdHandshake.properties` / RemotePairing `handshake.peerDeviceInfo.deviceKVSData` / `diagnostics_relay.shim.remote`**
    - 核查设备在锁屏 vs 解锁状态下，以上三者是否暴露实时锁屏标志（注意区分 MobileGestalt 的 `PasswordProtected`——在 iOS 上它常代表「是否设置了锁屏密码」而非「当前是否处于锁定态」，切忌直接套用）。
 2. **候选 2：通过隧道内 `remoteAXService` 判锁屏**
-   - 现有 `ax` 已经证明 `remoteAXService` 在锁屏时可工作（见 [wda-dependency-research.md](wda-dependency-research.md) 第 5 节）。缺点是：冷读比 lockdown 慢（~0.2–0.9 s），且若当前开着 HID 媒体流，iOS 会对 AX 隐藏锁屏界面（见 `crates/ictl-daemon/src/tools/native/unlock.rs:49-53`），需要先关 HID 再读。
+   - 现有 `ax` 已经证明 `remoteAXService` 在锁屏时可工作（见 wda-dependency-research.md（上游笔记，本分支已删） 第 5 节）。缺点是：冷读比 lockdown 慢（~0.2–0.9 s），且若当前开着 HID 媒体流，iOS 会对 AX 隐藏锁屏界面（见 `crates/ictl-daemon/src/tools/native/unlock.rs:49-53`），需要先关 HID 再读。
 3. **候选 3：分层回退（务实方案）**
    - 如果真机证实纯 RemotePairing 在**锁屏状态下根本无法新建隧道**（例如 `createListener` 返回被拒），那么「已建好的长隧道保持不断 + 靠已有服务/AX 探活判锁屏」就是天然路径；如果锁屏态可以建隧道但没有轻量锁屏标志，则在纯 B 路下把 `passcode_locked` 退化为隧道内轻量探测（或显式标注自动解锁/锁屏检测的延迟代价）。
 

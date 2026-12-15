@@ -1,4 +1,4 @@
-//! Interactive Apple ID sign-in, device passcode management, and TTY input helpers.
+//! Device passcode management and TTY input helpers.
 
 use std::io::Write;
 use std::path::Path;

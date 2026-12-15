@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig, type HeadConfig } from 'vitepress'
 
-const repo = 'https://github.com/Derrors/iphone-control'
+const repo = 'https://github.com/Crown-OS/crownos-phone-control'
+// Release binaries still come from the upstream project.
+const upstream = 'https://github.com/Derrors/iphone-control'
 const siteUrl = 'https://derrors.github.io/iphone-control'
 const zhDescription = '在 Linux 或 macOS 上通过 USB 或 Wi-Fi 控制真实 iPhone / iPad，以 MCP 工具交给 AI agent'
 const enDescription = 'Control real iPhones and iPads over USB or Wi-Fi from Linux or macOS and hand them to AI agents as MCP tools'
@@ -92,7 +94,7 @@ export default defineConfig({
         license: 'https://opensource.org/licenses/MIT',
         url: canonical,
         codeRepository: repo,
-        downloadUrl: `${repo}/releases/latest`,
+        downloadUrl: `${upstream}/releases/latest`,
         image,
         description,
         inLanguage: isEn ? 'en' : 'zh-CN',

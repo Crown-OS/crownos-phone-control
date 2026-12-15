@@ -3,6 +3,11 @@
 use super::super::*;
 use crate::protocol::MAX_TAP_COUNT;
 
+/// 一个手势里依次点几个点时，前一个抬起到后一个按下停多久（毫秒）。真机上 20、40、60 都没有漏键、多键
+const SEQUENCE_GAP_MS: u64 = 40;
+/// 连点时两下之间停多久（毫秒）：双击要在约 250 毫秒内，「800 毫秒内点 5 下」要每下不到 160 毫秒
+const MULTI_TAP_GAP_MS: u64 = 100;
+
 /// 一次滑动（[`Daemon::swipe`]）：从 `from` 用 `seconds` 秒移到 `to`；`hold` 秒大于 0 时先在起点按住再移动
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Stroke {
@@ -78,27 +83,18 @@ impl Daemon {
         let pos = format!("({},{})", fmt_g(x), fmt_g(y));
         let times = if count > 1 { ictl_l10n::trf!(",连点 {count} 下", ", {count} times") } else { String::new() };
         let native = match self.route(g) {
-            Route::Wda { client: w, then } => {
-                // 只有连不上才退到 HID；超时说明请求已发出，再用 HID 做一遍可能点两次
-                let r = if count > 1 { w.multi_tap(x, y, count).await } else { w.tap(x, y).await };
-                match r {
-                    Ok(()) => return Ok(ictl_l10n::trf!("已点击 {pos}{times}", "Tapped {pos}{times}")),
-                    Err(WdaError::Unavailable(_)) if view.is_none() && then.has_hid() => then == After::Native,
-                    Err(e) => return Err(Error::wda_input(e)),
-                }
-            }
             // natively HID is the way, not a fallback: the page's view was checked above as through WDA
             Route::Native => true,
             Route::Hid if view.is_none() => false,
             Route::Hid | Route::Unavailable => {
-                return Err(Error::preflight(wda_down(&g.conn.state, g.conn.info.as_ref())));
+                return Err(Error::preflight(not_ready(&g.conn.state, g.conn.info.as_ref())));
             }
         };
         self.hid_do_rotated(g, measured, move |h| {
             Box::pin(async move {
                 for i in 0..count {
                     if i > 0 {
-                        tokio::time::sleep(Duration::from_millis(ictl_wda::MULTI_TAP_GAP_MS)).await;
+                        tokio::time::sleep(Duration::from_millis(MULTI_TAP_GAP_MS)).await;
                     }
                     h.tap(x, y).await?;
                 }
@@ -128,26 +124,16 @@ impl Daemon {
         let list: Vec<String> = points.iter().map(|(x, y)| format!("({},{})", fmt_g(*x), fmt_g(*y))).collect();
         let list = list.join(" ");
         let native = match self.route(g) {
-            Route::Wda { client: w, then } => match w.tap_sequence(points).await {
-                Ok(()) => {
-                    return Ok(ictl_l10n::trf!(
-                        "在一个手势里依次点了 {n} 个点:{list}",
-                        "Tapped {n} points in one gesture: {list}"
-                    ));
-                }
-                Err(WdaError::Unavailable(_)) if then.has_hid() => then == After::Native,
-                Err(e) => return Err(e.into()),
-            },
             Route::Native => true,
             Route::Hid => false,
-            Route::Unavailable => return Err(wda_down(&g.conn.state, g.conn.info.as_ref()).into()),
+            Route::Unavailable => return Err(not_ready(&g.conn.state, g.conn.info.as_ref()).into()),
         };
         let pts = points.to_vec();
         self.hid_do_rotated(g, measured, move |h| {
             Box::pin(async move {
                 for (i, (x, y)) in pts.into_iter().enumerate() {
                     if i > 0 {
-                        tokio::time::sleep(Duration::from_millis(ictl_wda::SEQUENCE_GAP_MS)).await;
+                        tokio::time::sleep(Duration::from_millis(SEQUENCE_GAP_MS)).await;
                     }
                     h.tap(x, y).await?;
                 }
@@ -183,10 +169,6 @@ impl Daemon {
             } else {
                 // Clients without a view id can use the HID fallback.
                 let wda_or_after = match self.route(g) {
-                    Route::Wda { client: wda, then } => match wda.rotation().await.ok() {
-                        Some(r) => Ok(r),
-                        None => Err(then),
-                    },
                     Route::Native => Err(After::Native),
                     Route::Hid => Err(After::Hid),
                     Route::Unavailable => Err(After::None),
@@ -199,7 +181,7 @@ impl Daemon {
                     // no HID fallback below iOS 27: as `send_touch` says it, so the page sends the whole gesture
                     Err(After::None) => {
                         return Err(Response::Error {
-                            message: wda_down(&g.conn.state, g.conn.info.as_ref()),
+                            message: not_ready(&g.conn.state, g.conn.info.as_ref()),
                             retry_as_gesture: true,
                             failure: None,
                         });
@@ -288,17 +270,10 @@ impl Daemon {
         // as for a tap: without WDA (or when it can't be reached) by HID where the phone has it, unless the point was
         // measured on the page's view through WDA
         let native = match self.route(g) {
-            Route::Wda { client: w, then } => match w.touch_and_hold(x, y, seconds).await {
-                Ok(()) => {
-                    return Ok(ictl_l10n::trf!("已长按 ({px},{py}) {s} 秒", "Long-pressed ({px},{py}) for {s} s"));
-                }
-                Err(WdaError::Unavailable(_)) if view.is_none() && then.has_hid() => then == After::Native,
-                Err(e) => return Err(Error::wda_input(e)),
-            },
             Route::Native => true,
             Route::Hid if view.is_none() => false,
             Route::Hid | Route::Unavailable => {
-                return Err(Error::preflight(wda_down(&g.conn.state, g.conn.info.as_ref())));
+                return Err(Error::preflight(not_ready(&g.conn.state, g.conn.info.as_ref())));
             }
         };
         Box::pin(self.native_long_press_with_rotation(g, x, y, seconds, measured)).await?;
@@ -326,32 +301,10 @@ impl Daemon {
             desc = ictl_l10n::trf!("{desc},先按住 {} 秒", "{desc}, held {} s first", fmt_g(hold));
         }
         let native = match self.route(g) {
-            Route::Wda { client: w, then } => {
-                match w.swipe_into_polling(from, to, (hold * 1000.0) as u64, (seconds * 1000.0) as u64).await {
-                    // 滑动请求不等惯性滚动（等的话设置不对能卡十几秒），这里等列表停下再返回：
-                    // 列表还在滚时下一次点击只会让它停住，点不到东西
-                    // someone watches the screen ([`crate::protocol::WATCHED`]): they see when it stops
-                    Ok(()) if watched => {
-                        w.end_polling().await;
-                        g.cache.swiped_tree = None;
-                        g.cache.swiped_snap = None;
-                        return Ok(ictl_l10n::trf!("已滑动 {desc}", "Swiped {desc}"));
-                    }
-                    Ok(()) => {
-                        let vertical = (to.1 - from.1).abs() >= (to.0 - from.0).abs();
-                        let (note, tree) = wait_scrolled(w, vertical).await;
-                        g.cache.swiped_tree = tree.map(|(t, still)| crate::core::Swiped::now(t, still));
-                        g.cache.swiped_snap = None;
-                        return Ok(ictl_l10n::trf!("已滑动 {desc}{note}", "Swiped {desc}{note}"));
-                    }
-                    Err(WdaError::Unavailable(_)) if view.is_none() && then.has_hid() => then == After::Native,
-                    Err(e) => return Err(Error::wda_input(e)),
-                }
-            }
             Route::Native => true,
             Route::Hid if view.is_none() => false,
             Route::Hid | Route::Unavailable => {
-                return Err(Error::preflight(wda_down(&g.conn.state, g.conn.info.as_ref())));
+                return Err(Error::preflight(not_ready(&g.conn.state, g.conn.info.as_ref())));
             }
         };
         self.hid_do_rotated(g, measured, move |h| {
@@ -363,8 +316,7 @@ impl Daemon {
         if !native {
             return Ok(ictl_l10n::trf!("已滑动 {desc}(经 HID)", "Swiped {desc} (via HID)"));
         }
-        // as through WDA: a list still scrolling only stops at the next tap; someone watching sees when it stops
-        g.cache.swiped_tree = None;
+        // a list still scrolling only stops at the next tap; someone watching sees when it stops
         g.cache.swiped_snap = None;
         let note = if watched {
             String::new()
@@ -375,46 +327,5 @@ impl Daemon {
             note
         };
         Ok(ictl_l10n::trf!("已滑动 {desc}{note}", "Swiped {desc}{note}"))
-    }
-}
-
-/// 滑动后等列表停下（最多 [`SCROLL_SETTLE`]）：沿滑动方向的位置连续两次差不超过 [`STILL_TOLERANCE`]。
-/// 没停下返回提醒；元素很少（游戏、地图）看不出来，不等。
-/// 同时返回停下时读到的树，紧接着的 settle（then=…）从它开始比较，少读一次（[`Daemon::settle`]）。
-/// 调用前已在轮询模式（[`WdaClient::swipe_into_polling`]）
-/// Also returns the last read, with whether two reads agreed it stood still (a screen with few elements isn't waited
-/// for: its one read comes back unconfirmed)
-async fn wait_scrolled(w: &mut WdaClient<DeviceTransport>, vertical: bool) -> (String, Option<(Tree, bool)>) {
-    let t0 = Instant::now();
-    // (stopped, confirmed by two reads, the last read)
-    let r: Result<(bool, bool, Tree), WdaError> = async {
-        let view = w.view().await?;
-        let mut prev = w.tree_with_view(view).await?;
-        if prev.elements.len() < VISUAL_SETTLE_BELOW {
-            return Ok((true, false, prev));
-        }
-        while t0.elapsed() < SCROLL_SETTLE {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            let cur = w.tree_with_view(view).await?;
-            if cur.still_along(&prev, vertical, STILL_TOLERANCE) {
-                return Ok((true, true, cur));
-            }
-            prev = cur;
-        }
-        Ok((false, false, prev))
-    }
-    .await;
-    w.end_polling().await;
-    match r {
-        Ok((true, still, tree)) => (String::new(), Some((tree, still))),
-        Ok((false, _, _)) => (
-            ictl_l10n::trf!(
-                "({:.1} 秒后列表还在动,可能还在滚动)",
-                " (the list was still moving after {:.1} s, it may still be scrolling)",
-                SCROLL_SETTLE.as_secs_f64()
-            ),
-            None,
-        ),
-        Err(_) => (String::new(), None),
     }
 }

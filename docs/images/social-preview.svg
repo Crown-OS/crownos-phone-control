@@ -86,7 +86,7 @@
     <!-- Title & Subtitle -->
     <text x="308" y="182" font-size="68" font-weight="800" letter-spacing="-1" fill="url(#sp-title)">iphone-control</text>
     <text x="310" y="232" font-size="28" font-weight="600" fill="#e0f2fe">Let AI agents operate real iPhones &amp; iPads</text>
-    <text x="310" y="272" font-size="19" fill="#94a3b8">No Xcode · No paid developer account · No jailbreak · No Apple ID on iOS 27+</text>
+    <text x="310" y="272" font-size="19" fill="#94a3b8">iOS 27+ · No paid developer account · No jailbreak · No Apple ID</text>
 
     <!-- 3 Feature highlight cards -->
     <g transform="translate(80 336)">
@@ -95,7 +95,7 @@
       <g transform="translate(22 22)"><path d="M24 11 L37 18 L24 25 L11 18 Z" fill="#fff"/><polyline points="11,24 24,31 37,24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><polyline points="11,30 24,37 37,30" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.6"/></g>
       <text x="82" y="54" font-size="22" font-weight="700" fill="#f0f9ff">iOS 27+ Native</text>
       <text x="24" y="106" font-size="16" fill="#cbd5e1">System AX, HID &amp; ~60 fps video.</text>
-      <text x="24" y="132" font-size="16" fill="#94a3b8">Nothing installed; iOS 17–26 uses WDA.</text>
+      <text x="24" y="132" font-size="16" fill="#94a3b8">Nothing installed on the phone.</text>
     </g>
 
     <g transform="translate(464 336)">

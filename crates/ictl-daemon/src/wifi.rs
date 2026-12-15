@@ -320,9 +320,8 @@ impl Daemon {
     }
 }
 
-/// Wi-Fi control needs the CoreDevice tunnel (iOS 17 and later): native control runs in it, and WDA is reached
-/// through it, listening on the phone's tunnel address only (docs/dev/wifi.md 5.5)
-pub const WIFI_MIN_IOS: u32 = 17;
+/// Wi-Fi control runs native control in the CoreDevice tunnel, as over USB: only iOS 27 and later is controlled
+pub const WIFI_MIN_IOS: u32 = 27;
 
 fn require_wifi_capable(info: &ictl_device::DeviceInfo) -> crate::error::Result<()> {
     match info.major_version() {
@@ -332,8 +331,8 @@ fn require_wifi_capable(info: &ictl_device::DeviceInfo) -> crate::error::Result<
         )
         .into()),
         v if v < WIFI_MIN_IOS => Err(ictl_l10n::trf!(
-            "iOS {v} 不支持经 Wi-Fi 控制（需要 iOS {WIFI_MIN_IOS} 及以上），请用 USB",
-            "iOS {v} can't be controlled over Wi-Fi (iOS {WIFI_MIN_IOS} or later is needed); use USB"
+            "iOS {v} 不能控制（需要 iOS {WIFI_MIN_IOS} 及以上）：先更新手机，再经 USB 启用 Wi-Fi",
+            "iOS {v} can't be controlled (iOS {WIFI_MIN_IOS} or later is needed): update the phone, then enable Wi-Fi over USB"
         )
         .into()),
         _ => Ok(()),
@@ -347,10 +346,10 @@ mod tests {
     use crate::lease::{self, Claim, Holder};
     use ictl_device::{DeviceInfo, Endpoint};
 
-    /// Native (iOS 27+) and WDA (iOS 17–26, or forced) phones alike: what decides is the CoreDevice tunnel
+    /// Only phones that are controlled (iOS 27 and later) may be enrolled
     #[test]
-    fn every_phone_with_a_coredevice_tunnel_may_be_enrolled() {
-        for (version, allowed) in [("27.1", true), ("26.7.3", true), ("17.0", true), ("16.7", false), ("", false)] {
+    fn only_controlled_phones_may_be_enrolled() {
+        for (version, allowed) in [("28.0", true), ("27.1", true), ("26.7.3", false), ("17.0", false), ("", false)] {
             let info = DeviceInfo { product_version: version.into(), ..Default::default() };
             let result = require_wifi_capable(&info);
             assert_eq!(result.is_ok(), allowed, "iOS {version}");

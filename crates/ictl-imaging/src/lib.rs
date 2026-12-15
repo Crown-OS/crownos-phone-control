@@ -677,9 +677,9 @@ mod tests {
     #[test]
     fn full_screen_is_scaled_to_points() {
         let (j, cap) =
-            ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || full_screen(&png(1290, 2796), SCREEN, "WDA").unwrap());
+            ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || full_screen(&png(1290, 2796), SCREEN, "CoreDevice").unwrap());
         assert_eq!(jpeg_size(&j), (430, 932));
-        assert_eq!(cap, "430x932 点,图像像素即点坐标(经 WDA)");
+        assert_eq!(cap, "430x932 点,图像像素即点坐标(经 CoreDevice)");
     }
 
     #[test]
@@ -693,10 +693,10 @@ mod tests {
     fn portrait_screenshot_with_landscape_size_is_not_squashed() {
         let land = ScreenSize { width: 1024.0, height: 768.0 };
         let (j, cap) =
-            ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || full_screen(&png(1536, 2048), land, "WDA").unwrap());
+            ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || full_screen(&png(1536, 2048), land, "CoreDevice").unwrap());
         assert_eq!(jpeg_size(&j), (768, 1024));
-        assert_eq!(cap, "768x1024 点,图像像素即点坐标(经 WDA)");
-        let (j, _) = full_screen(&png(2048, 1536), land, "WDA").unwrap();
+        assert_eq!(cap, "768x1024 点,图像像素即点坐标(经 CoreDevice)");
+        let (j, _) = full_screen(&png(2048, 1536), land, "CoreDevice").unwrap();
         assert_eq!(jpeg_size(&j), (1024, 768));
     }
 
@@ -734,12 +734,12 @@ mod tests {
     #[test]
     fn zoom_caption_uses_three_significant_digits() {
         let (j, cap) = ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || {
-            region(&png(1290, 2796), SCREEN, (0.0, 55.0, 430.0, 40.0), "WDA").unwrap()
+            region(&png(1290, 2796), SCREEN, (0.0, 55.0, 430.0, 40.0), "CoreDevice").unwrap()
         });
         assert_eq!(jpeg_size(&j).0, 1200);
         assert_eq!(
             cap,
-            "区域 (0,55) 起 430x40 点,放大 2.79 倍;图中像素 (u,v) 对应屏幕点 (0+u/2.79, 55+v/2.79)(经 WDA)"
+            "区域 (0,55) 起 430x40 点,放大 2.79 倍;图中像素 (u,v) 对应屏幕点 (0+u/2.79, 55+v/2.79)(经 CoreDevice)"
         );
     }
 
@@ -773,13 +773,13 @@ mod tests {
 
     #[test]
     fn answer_returns_structured_geometry_for_full_screen_and_region() {
-        let (_, _, full, _) = answer(&png(1290, 2796), SCREEN, None, "WDA").unwrap();
+        let (_, _, full, _) = answer(&png(1290, 2796), SCREEN, None, "CoreDevice").unwrap();
         assert_eq!((full.width, full.height), (430, 932));
         assert_eq!((full.point_width, full.point_height), (430.0, 932.0));
         assert_eq!(full.region, ImageRegion { x: 0.0, y: 0.0, width: 430.0, height: 932.0 });
         assert_eq!(full.coordinate_scale, 1.0);
 
-        let (_, _, zoomed, _) = answer(&png(1290, 2796), SCREEN, Some((0.0, 55.0, 430.0, 40.0)), "WDA").unwrap();
+        let (_, _, zoomed, _) = answer(&png(1290, 2796), SCREEN, Some((0.0, 55.0, 430.0, 40.0)), "CoreDevice").unwrap();
         assert_eq!(zoomed.width, 1200);
         assert_eq!((zoomed.point_width, zoomed.point_height), (430.0, 932.0));
         assert_eq!(zoomed.region, ImageRegion { x: 0.0, y: 55.0, width: 430.0, height: 40.0 });
@@ -963,7 +963,7 @@ mod tests {
         });
         let mut png8 = Vec::new();
         DynamicImage::ImageRgb8(rgb8).write_to(&mut Cursor::new(&mut png8), image::ImageFormat::Png).unwrap();
-        let (box_jpeg, _, _, box_thumb) = answer(&png8, SCREEN, None, "WDA").unwrap();
+        let (box_jpeg, _, _, box_thumb) = answer(&png8, SCREEN, None, "CoreDevice").unwrap();
         assert_eq!(hex(&Sha256::digest(&box_jpeg)), "1482286e5cf639e8d57502de8ab09985a291e04a9fa1396a34a18d1559c0ac45");
         assert_eq!(
             hex(&Sha256::digest(&box_thumb)),

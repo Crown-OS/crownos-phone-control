@@ -1,9 +1,19 @@
-> **CrownOS fork.** This fork controls **iOS 27 and later only**. It has no Apple ID sign-in, no
-> app signing and no WebDriverAgent, and it never downloads Apple's Developer Disk Image. You take
-> the disk image from your own copy of Xcode, one time: put the Xcode files in
-> `~/Downloads/CrownOS-Xcode/` and run `scripts/extract-ddi-from-xcode.py`. First check that the
-> Xcode license allows your use. See [docs/xcode-ddi.md](docs/xcode-ddi.md). Some pages of the
-> website and the design documents still describe the iOS 17–26 support of the original project.
+> **CrownOS fork.** This fork controls **iOS 27 and later only**. It has no Apple ID sign-in and
+> no app signing, nothing is installed on the phone, and it never downloads Apple's Developer Disk
+> Image. You take the disk image from your own copy of Xcode, one time: put the Xcode files in
+> `~/Downloads/CrownOS-Xcode/` and run `scripts/extract-ddi-from-xcode.py`. See
+> [docs/xcode-ddi.md](docs/xcode-ddi.md). This fork has no release packages of its own yet: build it
+> from source with `cargo build --release`.
+>
+> **Please verify the Xcode license (EULA) for your specific use case.** The disk image is Apple's
+> file, so its license decides what you may use it for. `status`, `doctor`, `setup`, the control
+> page and the MCP `iphone_status` tool show this notice whenever control works.
+>
+> To mount the disk image, the daemon asks Apple's signing server (TSS) for a ticket for your
+> phone. It identifies itself honestly there as `CrownOS-phone-control/1.0`, through the fork
+> [Crown-OS/crownos-idevice](https://github.com/Crown-OS/crownos-idevice). If the phone stops
+> answering the developer services, `status` and `doctor` say so and `iphone-control setup` offers
+> to pair it again.
 
 <div align="center">
   <a href="https://github.com/Derrors/iphone-control">
@@ -19,7 +29,7 @@
 
   <p>
     <a href="https://github.com/Derrors/iphone-control/releases/latest"><img src="https://img.shields.io/github/v/release/Derrors/iphone-control?style=flat" alt="Release"></a>
-    <img src="https://img.shields.io/badge/iOS-27%2B%20recommended%20%C2%B7%2017%2B%20supported-black?style=flat&logo=apple" alt="iOS: 27+ recommended, 17+ supported">
+    <img src="https://img.shields.io/badge/iOS-27%2B%20only-black?style=flat&logo=apple" alt="iOS: 27 and later only">
     <img src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS-blue?style=flat" alt="Platform: Linux and macOS">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/Derrors/iphone-control?style=flat" alt="License"></a>
     <br>
@@ -62,7 +72,7 @@ https://github.com/user-attachments/assets/c30c1eff-f016-4837-b8bc-9b90bc41b01a
 | | **iphone-control** | Appium / Xcode WDA | iPhone Mirroring tools | Simulator / `devicectl` |
 | --- | :---: | :---: | :---: | :---: |
 | Runs on Linux | ✅ | ❌ macOS to build WDA | ❌ | ❌ |
-| No Xcode or paid account | ✅ | ❌ | ✅ | ❌ |
+| No paid account, nothing to sign | ✅ | ❌ | ✅ | ❌ |
 | Nothing installed on the phone | ✅ | ❌ | ✅ | — |
 | Real device over USB and Wi-Fi | ✅ | USB, mostly | Wi-Fi | `devicectl` only |
 | Several devices in parallel | ✅ | ⚠️ heavy setup | ❌ | Simulators only |
@@ -76,7 +86,7 @@ More in [Use cases & comparison](https://derrors.github.io/iphone-control/en/gui
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="website/public/architecture-dark.svg">
-    <img src="website/public/architecture-light.svg" alt="Architecture: AI clients use iphone-control mcp over stdio, and the optional control page serves browsers and remote agents over HTTPS; both talk to the daemon over a Unix socket. The daemon is the core: it drives the iPhone or iPad over USB or Wi-Fi, natively on iOS 27 and later and through WebDriverAgent on iOS 17–26, and keeps running with the control page closed" width="900">
+    <img src="website/public/architecture-light.svg" alt="Architecture: AI clients use iphone-control mcp over stdio, and the optional control page serves browsers and remote agents over HTTPS; both talk to the daemon over a Unix socket. The daemon is the core: it drives the iPhone or iPad over USB or Wi-Fi, natively on iOS 27 and later, and keeps running with the control page closed" width="900">
   </picture>
 </p>
 

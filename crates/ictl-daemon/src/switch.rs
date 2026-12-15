@@ -449,8 +449,8 @@ impl Daemon {
                 // this process's own, held by work still going on there since it was let go of
                 Ok(Claim::Held(Some(h))) if h.is_own(self.cfg.instance_name()) => {
                     return Err(ictl_l10n::trf!(
-                        "{label} 上还有之前的操作在进行（比如重签），稍后再试",
-                        "Work from before is still under way on {label} (a re-signing, say); try again shortly"
+                        "{label} 上还有之前的操作在进行（比如准备手机），稍后再试",
+                        "Work from before is still under way on {label} (preparing it, say); try again shortly"
                     )
                     .into());
                 }
@@ -824,7 +824,7 @@ mod tests {
             assert_eq!(g.conn.device().unwrap().link(), Link::Wifi);
         }
         drop(install);
-        assert!(timeout(Duration::ZERO, d.wake.notified()).await.is_err(), "re-signing is still active");
+        assert!(timeout(Duration::ZERO, d.wake.notified()).await.is_err(), "the earlier work is still active");
         drop(long_work);
         timeout(Duration::ZERO, d.wake.notified()).await.expect("the last long pass wakes the supervisor");
 
@@ -994,7 +994,7 @@ mod tests {
             let long_work = d.gate.admit(Some(crate::admission::Long::Install)).unwrap();
             let mut g = d.inner.lock().await;
             d.let_go(&mut g).await;
-            assert!(!free(&d, A), "still held by the re-signing");
+            assert!(!free(&d, A), "still held by the earlier work");
             g.conn.connected = vec![usb(B, 2)];
             assert!(matches!(d.round_target(&mut g).await, crate::claim::Round::Offline));
             assert!(g.conn.lease().is_none(), "B isn't taken while A's work goes on");

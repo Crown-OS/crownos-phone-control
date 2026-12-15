@@ -101,6 +101,6 @@
   <rect x="936" y="370" width="202" height="124" rx="14" fill="url(#screen)"/>
   <text x="1037" y="412" text-anchor="middle" style="font-size:17px;font-weight:700;fill:#ffffff">iPhone / iPad</text>
   <text x="1037" y="440" text-anchor="middle" style="font-size:13px;font-weight:600;fill:#d5f3fb">iOS 27+ Native Control</text>
-  <text x="1037" y="466" text-anchor="middle" style="font-size:12px;fill:#b7e7f5">iOS 17–26 WebDriverAgent</text>
+  <text x="1037" y="466" text-anchor="middle" style="font-size:12px;fill:#b7e7f5">nothing installed on the phone</text>
   <text x="28" y="538" style="font-size:12px;fill:#59636e">Tip: For internet access, prefer Tailscale; if using a reverse proxy (frp / nginx / cloudflared), always enable HTTPS on the proxy.</text>
 </svg>

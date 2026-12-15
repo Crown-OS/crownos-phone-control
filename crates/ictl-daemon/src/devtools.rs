@@ -262,13 +262,6 @@ impl Daemon {
         let mut all = self.list_apps(g, false).await?;
         all.extend(self.list_apps(g, true).await?);
         let bid = uninstall_target(app, &all)?;
-        if is_wda_runner(&bid, g.persisted.wda_bundle.as_deref()) {
-            return Err(ictl_l10n::trf!(
-                "{bid} 是 WebDriverAgent,iphone-control 靠它控制手机,不能卸载",
-                "{bid} is WebDriverAgent, which iphone-control needs to control the phone; it can't be uninstalled"
-            )
-            .into());
-        }
         Ok(bid)
     }
 }
@@ -370,11 +363,6 @@ fn executable_for_process(process: &str, apps: &[AppInfo]) -> Option<String> {
         .find(|a| a.bundle_id == process || (!a.hidden && a.name == process))
         .filter(|a| !a.executable.is_empty())
         .map(|a| a.executable.clone())
-}
-
-/// The WDA runner this daemon signed, or any other WebDriverAgent build
-fn is_wda_runner(bid: &str, signed: Option<&str>) -> bool {
-    signed.is_some_and(|s| s.eq_ignore_ascii_case(bid)) || bid.to_ascii_lowercase().contains("webdriveragentrunner")
 }
 
 struct LogFilter<'a> {
@@ -540,15 +528,6 @@ mod tests {
         assert_eq!(executable_for_process("设置", &apps).as_deref(), Some("Preferences"));
         assert_eq!(executable_for_process("com.apple.CarPlaySettings", &apps).as_deref(), Some("CarPlaySettings"));
         assert_eq!(executable_for_process("com.apple.Preferences", &apps).as_deref(), Some("Preferences"));
-    }
-
-    #[test]
-    fn wda_runner_cannot_be_uninstalled() {
-        let signed = Some("com.facebook.WebDriverAgentRunner.xctrunner.ABC123");
-        assert!(is_wda_runner("com.facebook.WebDriverAgentRunner.xctrunner.ABC123", signed));
-        // another build of the runner, or ours before a re-sign changed the suffix
-        assert!(is_wda_runner("com.example.WebDriverAgentRunner.xctrunner", None));
-        assert!(!is_wda_runner("com.example.myapp", signed));
     }
 
     #[test]

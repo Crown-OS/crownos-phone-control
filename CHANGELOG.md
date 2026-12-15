@@ -6,6 +6,21 @@ What changed in each release, one line per change. Versions follow [Semantic Ver
 
 ## [Unreleased]
 
+The CrownOS fork: iOS 27 and later only, controlled natively, with no Apple ID and nothing installed on the phone.
+
+### Upgrade notes
+
+- Only iOS 27 and later can be controlled. A phone on an older iOS shows "update the phone" in `status` and `doctor`, and Wi-Fi control can't be enabled for it.
+- WebDriverAgent, Apple ID login and signing are removed: the `login`, `sign`, `resign` and `wda-bridge` commands, `ICTL_IOS_BACKEND=wda` and the signing settings are gone. `doctor` names removed settings that are still set. The `account/` and `wda/` folders in the data directory are no longer used; delete them.
+- The developer disk image comes only from your own Xcode (`scripts/extract-ddi-from-xcode.py`, `docs/xcode-ddi.md`); it is never downloaded. The iOS 17–18 image (`ddi/personalized/`) is no longer read.
+- The control page's picture is the phone's own HEVC video, transcoded to H.264 by ffmpeg for a browser that can't decode HEVC; there is no MJPEG picture any more.
+
+### Improvements
+
+- When control works, `status`, `doctor`, `setup` and the control page say: please verify the Xcode license (EULA) for your specific use case.
+- When the developer disk image query times out three times in a row (the phone needs to be paired again), `status` and `doctor` say how to pair again, and `setup` offers to do it (`idevicepair pair`, then tap *Trust* on the phone).
+- Requests to Apple's signing server (TSS) say honestly what they are: `User-Agent: CrownOS-phone-control/1.0`, through the [Crown-OS/crownos-idevice](https://github.com/Crown-OS/crownos-idevice) fork of idevice.
+
 ## [0.5.1] - 2026-12-12
 
 Faster control over Wi-Fi on Linux.

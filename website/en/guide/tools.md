@@ -10,7 +10,7 @@ The MCP server provides 18 tools, 24 with the [developer tools](#developer-tools
 
 | Tool | What it does |
 |---|---|
-| `iphone_status` | Ready or not, native or WDA, locked or not, foreground app, screen size |
+| `iphone_status` | Ready or not, locked or not, foreground app, screen size, how to pair again when the phone keeps not answering, and the Xcode license notice |
 | `iphone_screenshot` | Screenshot; with `x`, `y`, `width`, `height` it returns an enlarged region for small text and icons |
 | `iphone_list_elements` | Elements with text: type, text, center, size; `filter` by text or type. Structured output includes `matched_count` in the observed tree and `truncated` when `limit` omitted matches; when a native accessibility read stops early, it also sets `incomplete: true` and `incomplete_reason` (`element_limit` / `timeout` / `depth_limit` / `unreadable` / `overlays_incomplete`). These fields are also returned with action and batch `then: "elements"`. |
 | `iphone_wait_for` | Wait for text to appear by default, with optional `kind` (element type), `id` (exact accessibility identifier) and `match` (`auto` / `exact` / `contains`); `text` may be `""` when `kind` or `id` is given. With `state: "disappeared"`, wait for a screen without a match. Edited values in input fields do not count. `timeout` defaults to 5 seconds, max 30 |
@@ -27,7 +27,7 @@ With [auto-unlock](./auto-unlock) on, `iphone_screenshot`, `iphone_list_elements
 | `iphone_tap_element` | Tap by text, with optional `kind` (element type), `id` (exact accessibility identifier) and `match` (`auto` / `exact` / `contains`; `text` may be `""` when `kind` or `id` is given); if the center is covered by a floating bar or the keyboard it taps a visible part, and if it's fully covered it doesn't tap. With `scroll` (`down` / `up`) it scrolls slowly and looks again when the element isn't on screen, until it is found, the list ends or `max_scrolls` (default 8) is reached |
 | `iphone_long_press` | Long press; `seconds` defaults to 1, max 10 |
 | `iphone_swipe` | Swipe; returns once the list has stopped scrolling. `seconds` defaults to 0.3, max 10. `hold` holds still at the start for that many seconds before moving, to drag things that need a long press first (home-screen icons, reorderable rows); about 0.6 works; `seconds + hold` is at most 10 |
-| `iphone_type_text` | Type into the focused field (Chinese supported), read it back and fix dropped characters; `submit` presses Return. `replace: true` replaces the text of a focused, readable field (empty `text` empties it) and verifies the whole value before pressing Return; natively the old text is selected and pasted over, so a failure leaves it there, while through WDA the field is cleared first and after a failure the old text is gone |
+| `iphone_type_text` | Type into the focused field (Chinese supported), read it back and fix dropped characters; `submit` presses Return. `replace: true` replaces the text of a focused, readable field (empty `text` empties it) and verifies the whole value before pressing Return; the old text is selected and pasted over, so a failure leaves it there |
 | `iphone_press_button` | `home`, `volume_up`, `volume_down`, `lock` |
 | `iphone_launch_app` / `iphone_terminate_app` | Launch / quit an app by name (e.g. `Settings`) or bundle id |
 | `iphone_open_url` | Open a link or URL scheme |
@@ -48,7 +48,7 @@ Only one device is controlled at a time; every other tool acts on it. With one d
 | Tool | What it does |
 |---|---|
 | `iphone_list_devices` | Every iPhone/iPad connected over USB or Wi-Fi: name, model, iOS version, UDID; marks the one being controlled and whether it has an auto-unlock passcode (`links: true` also lists USB/Wi-Fi links) |
-| `iphone_select_device` | Switch to another device (UDID or name; known/paired offline devices can also be pre-selected by UDID to take over once online), remembered across restarts; `auto` goes back to automatic choice. The new device is ready in seconds with native control, 10–60 s with WDA. Not possible when `IPHONE_UDID` is set |
+| `iphone_select_device` | Switch to another device (UDID or name; known/paired offline devices can also be pre-selected by UDID to take over once online), remembered across restarts; `auto` goes back to automatic choice. The new device is usually ready in seconds. Not possible when `IPHONE_UDID` is set |
 
 Details: [Several devices](./multi-device).
 
@@ -61,7 +61,7 @@ Set `IPHONE_CONTROL_DEV_TOOLS=1` for the MCP server to get six more tools. They 
 | `iphone_app_logs` | Read the phone's log (default, Error and Fault levels; Debug and Info would slow the phone down), filtered by app or process, text and time. Recording starts with the first call: call it, reproduce the problem, call it again. The buffer is limited, and the result says how far back it reaches |
 | `iphone_crash_reports` | List crash reports, or read one |
 | `iphone_install_app` | Install a signed `.ipa` or `.app` (a path on the machine that runs the daemon) |
-| `iphone_uninstall_app` | Remove an app and its data. Takes only a bundle ID or the full display name (case-insensitive); anything else, or a name several apps share, is refused and the candidates are listed. Never the WebDriverAgent runner |
+| `iphone_uninstall_app` | Remove an app and its data. Takes only a bundle ID or the full display name (case-insensitive); anything else, or a name several apps share, is refused and the candidates are listed. |
 | `iphone_web_targets` | List inspectable web pages and WebViews (Safari tabs, debug builds of hybrid apps); the app must be in the foreground |
 | `iphone_web_eval` | Run JavaScript in a page and get the result as JSON: faster, cheaper and more accurate than screenshots for web content |
 
@@ -80,24 +80,14 @@ The tools under *Acting* (except `iphone_scroll_collect`, which returns its coll
 
 The result says how long it waited, whether the page is probably still loading, and whether a dialog is in the way. Even without `then`, it warns when a system alert covers the screen.
 
-## Native control and WDA
+## How native control differs
 
-iOS 27 and later are controlled natively by default. The tools and their results are the same, so agents needn't care, with a few differences:
+The phone is controlled natively. A few things agents should know:
 
-| Aspect | Native control (iOS 27+) | WebDriverAgent (iOS 17–26) |
-|---|---|---|
-| Off-screen list rows | Not listed; scroll first (`iphone_scroll_collect` or `iphone_tap_element` with `scroll`) | Listed, but cannot be tapped until scrolled into view |
-| Text input | Always pasted via pasteboard; daemon taps *Allow Paste*, verifies and restores pasteboard; `replace: true` leaves original text on failure | Typed via WDA; `replace: true` clears first, so failure leaves the field empty |
-| Element granularity | Often merges a whole row into one element ("Wi-Fi, Home-WiFi"); shorter list, substring matching still works | Lists nested labels, icons and chevrons separately |
-
-## When WDA is down: the HID fallback
-
-For devices on WDA only. When WDA can't be reached, screenshots, taps, swipes and buttons go through CoreDevice HID, with these limits:
-
-- It needs iOS 27 or later (that is, a device with `ICTL_IOS_BACKEND=wda`). Older iOS has no such path, and actions fail while WDA restarts.
-- **Landscape:** before each touch the screen is captured again to check its orientation, and the daemon also needs a matching orientation from WDA in the last 30 seconds. Without one, for example right after a daemon restart, the touch is refused rather than guessed. Screenshots and buttons still work. Don't flip the device to the other side during an outage; wait for WDA to recover first.
-- **Screen size:** while WDA is down, taps and swipes return an error if there is no record of this device's size. Wait for WDA to come up once, or set [`SCREEN_W`/`SCREEN_H`](./configuration#advanced).
-- **No redo:** if a request already reached WDA and the connection then dropped or the response was incomplete, it doesn't fall back to HID, because the action may have happened and redoing it would tap or type twice. The tool returns an error; the agent should take a screenshot first.
+- **Off-screen list rows** aren't listed; scroll first (`iphone_scroll_collect` or `iphone_tap_element` with `scroll`).
+- **Text input** is always pasted through the pasteboard; the daemon taps *Allow Paste*, checks the field and restores the pasteboard. With `replace: true` the original text stays after a failure.
+- **Element granularity:** a whole row is often one element ("Wi-Fi, Home-WiFi"); substring matching still works.
+- **No redo:** if a request already reached the phone and the connection then dropped, it isn't redone, because the action may have happened. The tool returns an error; take a screenshot first.
 
 ## In an AI task: `iphone_confirm`
 

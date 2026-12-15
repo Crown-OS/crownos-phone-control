@@ -2,15 +2,14 @@
 //!
 //! Daemon background tasks fall into three explicit shutdown policies:
 //! 1. **Abort on shutdown** (`abort_group`): fire-and-forget async work that should stop immediately once shutdown
-//!    begins (background USB metadata probes, automatic re-sign / cert-heal wrappers, `LINK_RETRY` wake timers, and
+//!    begins (background USB metadata probes, `LINK_RETRY` wake timers, and
 //!    `Viewer::drop` cleanup). Once [`BackgroundTasks::cancel`] is called, new spawns into this group are rejected and
 //!    their futures are dropped immediately outside the lock.
 //! 2. **Bounded drain then abort** (`drain_group`): outbound notification deliveries (`notify::send`). Unlike
 //!    `abort_group`, `drain_group` continues accepting notifications emitted during shutdown until
 //!    [`BackgroundTasks::shutdown_drain`] begins, then waits up to [`NOTIFY_DRAIN`] before aborting stragglers.
-//! 3. **Intentionally detached** (not placed in `BackgroundTasks`): blocking re-signing / Apple session check threads
-//!    (which move `Pass` / leader `FileLock` into `spawn_blocking` and rely on process-exit lease
-//!    cleanup) and the independent `watchdog` OS thread.
+//! 3. **Intentionally detached** (not placed in `BackgroundTasks`): blocking `spawn_blocking` work that relies on
+//!    process-exit lease cleanup, and the independent `watchdog` OS thread.
 //!
 //! To prevent unbounded handle growth during 24×7 operation, every spawn eagerly reaps already-completed tasks via
 //! [`JoinSet::try_join_next`], logging any task panic with `tracing::warn!` rather than swallowing it silently.
@@ -696,7 +695,7 @@ mod tests {
         d.bg.cancel();
         {
             let mut g = d.inner.lock().await;
-            d.notify(&mut g, crate::notify::Event::WdaRecovered);
+            d.notify(&mut g, crate::notify::Event::DeviceOnline { minutes: 1 });
         }
         assert!(d.bg.drain_len() >= 1, "shutdown-time Daemon::notify must still enter bg.drain_group");
 

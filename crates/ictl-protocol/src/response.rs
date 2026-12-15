@@ -295,17 +295,16 @@ pub struct ListedDevice {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StatusData {
-    pub wda_ready: bool,
-    /// `None` when WDA couldn't say (it isn't running)
+    /// `None` when the phone couldn't say
     pub locked: Option<bool>,
-    /// Looks like the lock screen though WDA says unlocked (`locked` is then true too)
+    /// Looks like the lock screen though the phone says unlocked (`locked` is then true too)
     pub possibly_locked: bool,
     /// The foreground app's bundle ID
     pub foreground: Option<String>,
     /// The screen in points, as it is turned now
     pub width: Option<f64>,
     pub height: Option<f64>,
-    /// Driven natively (iOS 27 and later without WDA: remoteAXService, HID, CoreDevice)
+    /// Driven natively (iOS 27 and later: remoteAXService, HID, CoreDevice)
     #[serde(default)]
     pub native: bool,
 }

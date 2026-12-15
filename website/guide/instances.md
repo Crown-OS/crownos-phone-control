@@ -29,7 +29,6 @@ iphone-control instance add ipad --device <另一台的 UDID>
 
 - 默认实例的守护进程在运行，并且是这个版本；
 - 设置目录用默认的 `~/.config/iphone-control`，数据目录用默认的 `~/.local/share/iphone-control`（不支持改过的 `XDG_CONFIG_HOME`、`XDG_DATA_HOME` 或 `ICTL_DATA_DIR`）；
-- 登录过 Apple ID 时，Anisette 状态要先确认来源：旧版本生成的状态没有记录，`instance add` 会提示先运行 `iphone-control login --reprovision-anisette`（确知就是现在配置的地址生成的，也可以 `--confirm-anisette-origin`）。
 
 ## 使用
 
@@ -49,15 +48,12 @@ iphone-control --instance ipad mcp-config        # 打印注册 MCP 的命令，
 
 | 共用 | 分开 |
 |---|---|
-| Apple ID 账号、签名证书、Anisette 状态 | 守护进程、控制接口、控制台端口 |
+| 锁屏密码和自动解锁停用记录 | 守护进程、控制接口、控制台端口 |
 | 锁屏密码、自动解锁停用记录（按设备） | `state.json`、`mcp-devices.json`、任务、日志 |
-| 控制台登录令牌和证书 | WDA 安装包、开发者镜像缓存 |
+| 控制台登录令牌和证书 | 开发者镜像副本（`ddi/`） |
 
 **一台设备同一时间只归一个实例。** 每个实例控制设备前先拿这台设备的租约（`devices/<UDID>.lock`），另一个实例拿着时状态显示「这台设备由实例 X 控制」，`devices` 在那一行后面标出来，不会去读它。
 
-**每日 Apple ID 会话检查**只由一个实例做，那个实例停了别的会接手；通知不重复发。
-
-**后台启动的 WDA** 记录在共用的数据目录里，另一个实例接手这台设备时直接接上，不用重启 WDA。新实例接手一台已经装好 WDA 的设备时，只要 WDA 是本机账号签的，不用重新签名。
 
 ## 移除
 

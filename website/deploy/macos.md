@@ -7,14 +7,14 @@ description: "在 macOS（Apple Silicon 与 Intel）上部署和运行 iphone-co
 iphone-control 也能直接跑在 Mac 上：用 macOS 自带的 usbmuxd，不需要 Xcode，也不需要付费开发者账号。和 Linux 上基本一样，区别见文末的[已知差异](#已知差异)。
 
 ::: info 验证情况
-已在 Apple Silicon Mac 上验证：2026-12-07 在 macOS（Darwin 27.2.0 / arm64）+ iPhone 18 Pro Max（iOS 27.2.1）上完成 v0.3.8 回归，覆盖 iOS 27 原生控制、WDA 签名与后台拉起、VideoToolbox 硬件 H.264（免 ffmpeg）、USB/Wi-Fi 无线控制与热切回、`libproc` 回环自控拦截、launchd 服务与 `kill -9` 异常重启自感知（更早于 2026-11-03 在 M3 Pro / macOS 26.6.2 + iPhone 15 Pro Max / iOS 27.0.1 验证过开着 Finder 连续操作与 30 分钟隧道长测）。多台设备同时接入时的切换回归，以及真实 Intel Mac（0.2.14 起提供 Apple Silicon 交叉编译包，目前仅在 Rosetta 下跑过测试）尚未实测。验证步骤和结果见 [macOS 真机验证](https://github.com/Derrors/iphone-control/blob/main/docs/dev/macos-verification.md)。
+已在 Apple Silicon Mac 上验证：2026-12-07 在 macOS（Darwin 27.2.0 / arm64）+ iPhone 18 Pro Max（iOS 27.2.1）上完成 v0.3.8 回归，覆盖 iOS 27 原生控制、VideoToolbox 硬件 H.264（免 ffmpeg）、USB/Wi-Fi 无线控制与热切回、`libproc` 回环自控拦截、launchd 服务与 `kill -9` 异常重启自感知（更早于 2026-11-03 在 M3 Pro / macOS 26.6.2 + iPhone 15 Pro Max / iOS 27.0.1 验证过开着 Finder 连续操作与 30 分钟隧道长测）。多台设备同时接入时的切换回归，以及真实 Intel Mac（0.2.14 起提供 Apple Silicon 交叉编译包，目前仅在 Rosetta 下跑过测试）尚未实测。验证步骤和结果见 [macOS 真机验证](https://github.com/Derrors/iphone-control/blob/main/docs/dev/macos-verification.md)。
 :::
 
 ## 需要
 
 - macOS 11 及以上的 Mac，Apple Silicon 或 Intel（Intel 的包从 0.2.14 起提供；更早的版本要从源码编译，需 Xcode 命令行工具和 Rust 1.89 以上）。用脚本安装时，PATH 中需要有 Python 3 和 OpenSSL 3。
-- 一部 iPhone 或 iPad，用能**传数据**的线连接。推荐 iOS 27 及以上（原生控制）；iOS 17 起都能用
-- iOS 26 及以下还要一个免费 Apple ID（建议专门注册一个）
+- 一部 iPhone 或 iPad，用能**传数据**的线连接。iOS 27 及以上
+- 从你自己的 Xcode 取出的开发者镜像（[docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md)）。**请确认 Xcode 许可协议（EULA）是否允许你的具体用途。**
 
 ## 安装
 
@@ -61,7 +61,7 @@ iphone-control --version
 iphone-control
 ```
 
-第一次运行会一步步带你完成设置：语言、代理、后台服务、配对、开发者模式（iOS 26 及以下还有 Apple ID、签名安装 WDA）、自动解锁和通知（可选）、注册到 Claude Code 和 Codex。手机上要做的事见[快速开始](../guide/getting-started#first-run)。如果这部手机已经在 Finder 里信任过这台 Mac，配对这一步会直接显示「已配对」。设置好以后再运行 `iphone-control` 只显示状态。
+第一次运行会一步步带你完成设置：语言、代理、后台服务、配对、开发者模式、自动解锁和通知（可选）、注册到 Claude Code 和 Codex。手机上要做的事见[快速开始](../guide/getting-started#first-run)。如果这部手机已经在 Finder 里信任过这台 Mac，配对这一步会直接显示「已配对」。设置好以后再运行 `iphone-control` 只显示状态。
 
 ### 手动做
 
@@ -99,7 +99,7 @@ Mac 睡眠时守护进程会暂停。长时间无人值守时，在一个终端�
 ## 日常命令
 
 ```bash
-iphone-control status    # 状态、描述文件还剩多久、最近日志
+iphone-control status    # 状态、最近日志
 iphone-control doctor    # 逐层诊断
 ```
 
@@ -115,7 +115,7 @@ sudo launchctl kickstart -k system/com.apple.usbmuxd
 
 升级前先看[更新日志](https://github.com/Derrors/iphone-control/blob/main/CHANGELOG.zh-CN.md)里的升级注意事项。
 
-受管脚本安装等 AI 任务做完，再运行 `iphone-control update`：作为后台服务运行的 Viewer 会在升级时自动停下、升级后再启动，空闲的 MCP 客户端也不用关（它只在调用工具时占着）；在终端里手动开着的 `viewer`、`wda-bridge`、`task run` 要先关掉。Homebrew 安装也可使用这条命令，它会通过对应的 tap 升级磁盘上的程序。`brew services` 在运行的话，升级后会重启它。在 MCP 客户端里重连一次（Claude Code 里运行 `/mcp`），就能用上新版的工具。
+受管脚本安装等 AI 任务做完，再运行 `iphone-control update`：作为后台服务运行的 Viewer 会在升级时自动停下、升级后再启动，空闲的 MCP 客户端也不用关（它只在调用工具时占着）；在终端里手动开着的 `viewer`、`task run` 要先关掉。Homebrew 安装也可使用这条命令，它会通过对应的 tap 升级磁盘上的程序。`brew services` 在运行的话，升级后会重启它。在 MCP 客户端里重连一次（Claude Code 里运行 `/mcp`），就能用上新版的工具。
 
 源码安装请运行以下命令。
 
@@ -132,10 +132,9 @@ iphone-control service restart
 都会保留数据目录和设置。要彻底删除：
 
 ```bash
-rm -rf ~/.local/share/iphone-control ~/.config/iphone-control   # 会删掉 Apple ID 会话和签好的 WDA
+rm -rf ~/.local/share/iphone-control ~/.config/iphone-control   # 会删掉设置、锁屏密码和开发者镜像副本
 ```
 
-用过 WDA 的话，在手机上删除 WebDriverAgent 这个 App，「VPN 与设备管理」里的描述文件会随它一起消失。
 
 ## 已知差异
 
@@ -151,4 +150,4 @@ rm -rf ~/.local/share/iphone-control ~/.config/iphone-control   # 会删掉 Appl
 | 控制台 H.264 画面 | 需安装 `ffmpeg`（优先显卡硬编） | 本程序直调 VideoToolbox，**无需安装 ffmpeg**（仅 HEVC 转码 H.264 需 ffmpeg） |
 | 本机 HTTP 防自控 | 通过 `/proc` 识别调用方进程 | 通过 `libproc` 识别调用方进程 |
 
-还没在 Mac 上验证过的：Xcode 的「设备与模拟器」窗口开着时会不会抢连接、手机第一次在这台 Mac 上配对的流程、iPad、接多台设备、真正的 Intel Mac（Intel 的包只在 Rosetta 下测过）。遇到问题欢迎[反馈](https://github.com/Derrors/iphone-control/issues)。
+还没在 Mac 上验证过的：Xcode 的「设备与模拟器」窗口开着时会不会抢连接、手机第一次在这台 Mac 上配对的流程、iPad、接多台设备、真正的 Intel Mac（Intel 的包只在 Rosetta 下测过）。遇到问题欢迎[反馈](https://github.com/Crown-OS/crownos-phone-control/issues)。

@@ -29,7 +29,6 @@ Before adding:
 
 - the default instance's daemon runs, of this version;
 - the settings directory is the default `~/.config/iphone-control` and the data directory the default `~/.local/share/iphone-control` (a changed `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `ICTL_DATA_DIR` isn't supported);
-- if you signed in to an Apple ID, the anisette state's origin must be known: an older version didn't record it, and `instance add` asks you to run `iphone-control login --reprovision-anisette` first (or `--confirm-anisette-origin` if you know it came from the address configured now).
 
 ## Use
 
@@ -49,15 +48,12 @@ iphone-control --instance ipad mcp-config        # the MCP registration, server 
 
 | Shared | Separate |
 |---|---|
-| The Apple ID account, signing certificate, anisette state | The daemon, control socket, control page port |
+| Lock-screen passcodes and auto-unlock stop records | The daemon, control socket, control page port |
 | Passcodes, auto-unlock disabled records (per device) | `state.json`, `mcp-devices.json`, tasks, logs |
-| The control page's login tokens and certificate | The WDA package, developer disk image cache |
+| The control page's login tokens and certificate | The developer disk image copy (`ddi/`) |
 
 **A device belongs to one instance at a time.** Each instance takes the device's lease (`devices/<UDID>.lock`) before controlling it; while another holds it, the state says "This device is controlled by the instance X", `devices` marks it on its line, and it isn't read.
 
-**The daily Apple ID session check** is run by one instance; another takes over when it stops, and a notification isn't sent twice.
-
-**The WDA launched in the background** is recorded in the shared data directory: another instance taking the device over attaches to it without restarting WDA. A new instance taking over a device with WDA installed needs no signing, as long as this host's account signed it.
 
 ## Removing
 

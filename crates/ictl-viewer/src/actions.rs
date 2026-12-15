@@ -222,7 +222,7 @@ fn selector_of(b: &Value) -> protocol::ElementSelector {
 }
 
 /// Sends one action to the daemon; `udid` limits it to the viewer's device (see the module docs)
-/// How long a page action may take; signing and installing WDA has its own, longer limit in the daemon
+/// How long a page action may take
 pub(super) const SHORT: Duration = Duration::from_secs(120);
 
 /// An action from the page: the person sees the screen ([`protocol::WATCHED`])

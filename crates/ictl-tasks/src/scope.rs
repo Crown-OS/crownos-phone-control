@@ -80,7 +80,6 @@ pub fn scope_check(req: &Request) -> Option<Check> {
         | Request::SelectDevice { .. }
         | Request::Status
         | Request::ScreenStream
-        | Request::MjpegStream
         | Request::Screenshot { .. }
         | Request::ListElements { .. }
         | Request::ListApps { .. }
@@ -93,7 +92,6 @@ pub fn scope_check(req: &Request) -> Option<Check> {
         | Request::UnlockReset
         | Request::UnlockResetDevice { .. }
         | Request::SetupStep { .. }
-        | Request::WdaForward { .. }
         | Request::PinCurrent { .. }
         | Request::WifiList
         | Request::Wifi { .. }

@@ -132,9 +132,6 @@ impl Daemon {
     /// alongside the tree when `overlays` is false.
     async fn swiped_with(&self, g: &mut Inner, overlays: bool) -> Option<(Tree, Option<ictl_device::ax::AxScreen>)> {
         let usable = |at: &Instant, still: bool| still && at.elapsed() < SWIPED_TREE_FRESH;
-        if let Some(s) = g.cache.swiped_tree.take().filter(|s| usable(&s.at, s.still)) {
-            return Some((s.read, None));
-        }
         let s = g.cache.swiped_snap.take().filter(|s| usable(&s.at, s.still))?;
         if overlays {
             Box::pin(self.with_overlays(g, s.read)).await.ok().map(|t| (t, None))
@@ -331,7 +328,7 @@ impl Daemon {
         y: f64,
     ) -> (Option<String>, Option<Rotation>) {
         let mut current_pid = None;
-        let mut current_bundle = None;
+        let current_bundle: Option<String> = None;
         let mut current_landscape = None;
         let mut measured_rot = None;
         match self.route(g) {
@@ -349,20 +346,7 @@ impl Daemon {
                     measured_rot = Some(rot);
                 }
             }
-            Route::Wda { client: w, .. } if from_cache => {
-                if tree.app_bundle.is_some()
-                    && let Ok(bundle) = w.active_app().await
-                    && !bundle.is_empty()
-                {
-                    current_bundle = Some(bundle);
-                }
-                if tree.screen.is_some()
-                    && let Ok(rot) = w.orientation().await
-                {
-                    current_landscape = Some(rot.is_landscape());
-                }
-            }
-            Route::Wda { .. } | Route::Hid | Route::Unavailable => {}
+            Route::Hid | Route::Unavailable => {}
         }
         let drift = target_context_drift(
             tree.screen,

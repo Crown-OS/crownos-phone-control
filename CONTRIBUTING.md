@@ -45,11 +45,11 @@ docker run --rm -v "$PWD":/src -w /src rust:1-trixie sh -c \
 
 Behind a firewall add `--network host -e HTTP_PROXY -e HTTPS_PROXY` (`idevice` is a git dependency). `cargo test -p <one crate>` can fail to compile `plume_store` because of feature unification; test the whole workspace instead.
 
-The pure logic — element-tree parsing, occlusion, the auto-unlock rules (against a fake WebDriverAgent), the daemon state machine, MCP argument handling — is covered by unit tests. Real iOS 27 element trees used as fixtures are in [crates/ictl-ui/tests/fixtures](crates/ictl-ui/tests/fixtures).
+The pure logic — element-tree parsing, occlusion, the auto-unlock rules (against a fake screen), the daemon state machine, MCP argument handling — is covered by unit tests. Real iOS 27 element trees used as fixtures are in [crates/ictl-ui/tests/fixtures](crates/ictl-ui/tests/fixtures).
 
 ## Testing on a real phone
 
-Anything that touches the device, timing or WebDriverAgent behaviour needs a real phone. With the daemon running:
+Anything that touches the device or timing needs a real phone. With the daemon running:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r tests/device/requirements.txt
@@ -93,17 +93,16 @@ On macOS, the full checklist (setup, `debug` checks, coexistence with Finder, re
 
 Notes:
 
-- Wait until `iphone-control status` says 就绪 (ready) before calling tools after a restart. Restarting the daemon several times in quick succession can make the phone ask for the passcode to enable UI automation again.
-- Never run two daemons, or the hidden `iphone-control debug …` diagnostics, against the same phone at once: only one usbmuxd and one XCTest session can own it. `debug` is not compiled by default; build it with `cargo build -p iphone-control --features debug-cmds` or `cargo install --path apps/iphone-control --locked --features debug-cmds`.
+- Wait until `iphone-control status` says 就绪 (ready) before calling tools after a restart.
+- Never run two daemons, or the hidden `iphone-control debug …` diagnostics, against the same phone at once: only one client at a time can own its developer services. `debug` is not compiled by default; build it with `cargo build -p iphone-control --features debug-cmds` or `cargo install --path apps/iphone-control --locked --features debug-cmds`.
 - Don't automate anything that sends messages, pays, deletes data or changes account or privacy settings in tests.
 - On a test phone left running continuously for a long time without rebooting, summoning the keyboard thousands of times across repeated test runs can eventually trigger an iOS SpringBoard crash (respring, `UITrackingElementWindowController`); rebooting the phone occasionally clears it.
 
 ### Adding an element-tree fixture
 
-1. `iphone-control wda-bridge --port 18100` (stop it afterwards — WebDriverAgent has no authentication).
+1. Stop the daemon (`iphone-control service stop`): `debug` talks to the phone directly.
 2. ```bash
-   curl -s "127.0.0.1:18100/source?format=xml&excluded_attributes=visible,accessible,focused,enabled,selected,index,traits,placeholderValue,hittable,customActions,nativeFrame" \
-     | python3 -c 'import sys, json; print(json.load(sys.stdin)["value"])' > fixture.xml
+   cargo run -p iphone-control --features debug-cmds -- debug ax-screen --out fixture.xml
    ```
 3. **Scrub it:** names, phone numbers, email addresses, locations, notification contents, the device name. Check with `grep -o 'label="[^"]*"' fixture.xml | sort -u`.
 
@@ -114,7 +113,7 @@ Notes:
 - **Vendored code** (`vendor/`) keeps its license. Record any change in [THIRD_PARTY.md](THIRD_PARTY.md); changed MPL-2.0 files stay MPL-2.0.
 - **Never commit** `data/`, `~/.config/iphone-control/env` or other settings files with secrets, certificates, provisioning profiles, pairing records or anything Apple ships (Developer Disk Images, frameworks).
 - Comments explain *why*, especially device quirks; put measured numbers next to timeouts and thresholds.
-- **Errors:** the daemon returns `crate::error::Result` (`ictl_daemon::error::Error`): WDA's, the device's and unlocking's errors pass through `?` as they are, the daemon's own messages are `Error::Msg`; small pure helpers may keep `Result<_, String>`. The caller gets the text in its language, so word messages for it. The CLI uses `anyhow` (with context for people reading it), the control page's JSON carries a `message` string. New facts a client acts on go into a structured field (`Outcome`, `Data`, `retry_as_gesture`), never into wording it has to match.
+- **Errors:** the daemon returns `crate::error::Result` (`ictl_daemon::error::Error`): the device's and unlocking's errors pass through `?` as they are, the daemon's own messages are `Error::Msg`; small pure helpers may keep `Result<_, String>`. The caller gets the text in its language, so word messages for it. The CLI uses `anyhow` (with context for people reading it), the control page's JSON carries a `message` string. New facts a client acts on go into a structured field (`Outcome`, `Data`, `retry_as_gesture`), never into wording it has to match.
 - **Environment variables** are listed in one place, `crates/ictl-protocol/src/env.rs`: add a new one there (an `IPHONE_CONTROL_…` name, with its kind) and read it through the constant. Its tests fail when code uses a name that isn't there, or when a setting is missing from the configuration page (both languages) or `packaging/env.example`. Don't rename existing ones: they are in people's settings files.
 
 ## Required tests

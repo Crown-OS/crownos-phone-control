@@ -31,10 +31,10 @@ class DeviceTests(unittest.TestCase):
         for separator in (",", ", "):
             text = (
                 "  Phone (iPhone16,2 iOS 27.2.1, 00008130-2222222222222222)\n"
-                f"→ iPad (iPad11,1 iOS 26.7.3{separator}{udid})"
+                f"→ iPad (iPad16,3 iOS 27.2{separator}{udid})"
             )
             with self.subTest(separator=separator):
-                self.assertEqual(dev.controlled(text), ("iPad11,1", "26.7.3", udid))
+                self.assertEqual(dev.controlled(text), ("iPad16,3", "27.2", udid))
 
     def test_locked_does_not_match_unlocked(self):
         for text in ("锁屏: 已锁屏(操作时会自动解锁)", "Locked: locked (actions unlock automatically)"):
@@ -101,7 +101,7 @@ class DeviceTests(unittest.TestCase):
         expect = {"error": True, "has": [dev.NO_KEYBOARD]}
         for text in dev.NO_KEYBOARD:
             self.assertEqual(dev.judge(expect, text, True, 0.2, []), [])
-        self.assertTrue(dev.judge(expect, "WDA unavailable", True, 0.2, []))
+        self.assertTrue(dev.judge(expect, "The phone isn't ready yet", True, 0.2, []))
         self.assertTrue(dev.judge(expect, dev.NO_KEYBOARD[0], False, 0.2, []))
 
     def test_screenshot_expectation_rejects_missing_or_wrong_picture(self):
@@ -123,13 +123,13 @@ class DeviceTests(unittest.TestCase):
         for text in dev.MANUAL_UNLOCK:
             self.assertTrue(dev.manual_unlock_required(text, True))
             self.assertFalse(dev.manual_unlock_required(text, False))
-        for text in ("", "WDA unavailable", "Not found", "调用方已取消"):
+        for text in ("", "The phone isn't ready yet", "Not found", "调用方已取消"):
             self.assertFalse(dev.manual_unlock_required(text, True))
 
     def test_unavailable_status_is_not_ready_even_with_screen_size(self):
         self.assertTrue(dev.ready("Screen: 1024x768 points"))
-        self.assertFalse(dev.ready("WDA unavailable\nScreen: 1024x768 points"))
-        self.assertFalse(dev.ready("WDA 不可用\n屏幕: 1024x768 点"))
+        self.assertFalse(dev.ready("The phone isn't ready yet\nScreen: 1024x768 points"))
+        self.assertFalse(dev.ready("手机还没准备好\n屏幕: 1024x768 点"))
 
     def test_spotlight_queries_reads_search_field_and_ignores_siri_suggestions(self):
         # Typed query present in SearchField value (or label when value equals label and describe() omits value="...")

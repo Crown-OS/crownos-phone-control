@@ -28,7 +28,7 @@ iphone-control service restart
 
 | 变量 | 默认 | 含义 |
 |---|---|---|
-| `HTTP_PROXY` / `HTTPS_PROXY` | 直连 | 访问苹果、anisette、开发者镜像、推送通知用的代理 |
+| `HTTP_PROXY` / `HTTPS_PROXY` | 直连 | 访问苹果签名服务（TSS）、推送通知用的代理 |
 | `IPHONE_CONTROL_LANG` | 跟随系统 | 界面语言：`zh` 或 `en`。未设置时按系统语言自动判断（`LC_ALL`、`LC_MESSAGES`、`LANG`，以及 `LANG` 非 `C`/`POSIX` 时的 `LANGUAGE`：`zh*` 用简体中文，其余默认英文）。工具说明和结果、命令行输出、日志、通知都按它。MCP 和命令行各自按自己的设置请求，守护进程按请求的语言回答；日志和通知按守护进程自己的设置。见下方说明 |
 | `IPHONE_CONTROL_DEV_TOOLS` | 关 | 设为 `1` 时 MCP 服务多出[开发者工具](./tools#开发者工具-显式开启)：日志、崩溃报告、安装和卸载 App、Web Inspector（在网页和 WebView 里执行 JavaScript）。风险见[安全与隐私](./security)。见下方说明 |
 | `IPHONE_CONTROL_INSTANCE` | 空 | 同 `--instance`：命令行和 MCP 服务用哪个命名实例（`instance add` 登记的，一台设备一个守护进程）；不设就是默认实例。`daemon`、`viewer` 不看它，只认命令行上的 `--instance`（默认实例的服务也会读到共用设置里的这一项） |
@@ -43,7 +43,7 @@ iphone-control service restart
 | `IPHONE_CONTROL_VIEWER_TLS` | `auto` | 控制台的 HTTPS，同 `--tls`：`auto` 在对局域网开放或给了证书时开启，`on`、`off`。本机的 `http://127.0.0.1` 一直能用 |
 | `IPHONE_CONTROL_VIEWER_TLS_CERT`、`IPHONE_CONTROL_VIEWER_TLS_KEY` | 空 | 控制台用自己的证书和私钥（PEM），同 `--tls-cert`、`--tls-key`；不设就用本机生成的自签证书 |
 | `IPHONE_CONTROL_VIEWER_MCP` | `on` | 控制台同一个端口上的 MCP over HTTP（`/mcp`），同 `--mcp`；`off` 关掉 |
-| `IPHONE_CONTROL_VIEWER_CODEC` | `auto` | 控制台画面的编码：`auto` 在 iOS 27 及以上用手机自己的视频（HEVC），其余用 H.264（macOS 上直接用 VideoToolbox；Linux 上要装 ffmpeg），先试显卡编码；`device` 只用手机自己的视频，用不了时是 MJPEG；`mjpeg` 只用 MJPEG；也可以指定 `nvenc`、`vaapi`、`qsv`、`v4l2m2m`、`videotoolbox`、`x264`。`iphone-control viewer` 启动时会显示用的是哪个，见[命令行](./cli#viewer-picture) |
+| `IPHONE_CONTROL_VIEWER_CODEC` | `auto` | 控制台画面的编码：`auto` 用手机自己的视频（HEVC），浏览器解不了 HEVC 时转成 H.264（Linux 上要装 ffmpeg），先试显卡编码；`device` 只用手机自己的视频；也可以指定 `nvenc`、`vaapi`、`qsv`、`v4l2m2m`、`videotoolbox`、`x264`。`iphone-control viewer` 启动时会显示用的是哪个，见[命令行](./cli#viewer-picture) |
 | `IPHONE_CONTROL_VIEWER_QP` | `20` | H.264 的画质，1～51，越小越清晰、流量越大。`20` 正常使用看不出和原画的差别；`24` 约省三分之一流量，快速滚动时小字略糊 |
 | `IPHONE_CONTROL_CODEX_MODEL`、`IPHONE_CONTROL_CODEX_EFFORT` | 空 | 控制台交给 Codex 的任务用哪个模型、推理强度（如 `high`）；不设就用 Codex 自己的默认值。这些任务不读 `~/.codex/config.toml`，所以在这里单独设 |
 | `IPHONE_CONTROL_CODEX_BASE_URL`、`IPHONE_CONTROL_CODEX_API_KEY` | 空 | 这些任务改用自己的模型服务：地址（兼容 OpenAI Responses API，如 `http://127.0.0.1:8317/v1`）和它的密钥。设了地址就不用 Codex 的登录；密钥只和地址一起用 |
@@ -71,9 +71,9 @@ MCP 服务由 AI 客户端拉起，注册时写进去的环境变量优先于设
 
 | 变量 | 含义 |
 |---|---|
-| `ICTL_DDI_DIR` | 另一个开发者镜像目录，放你自己从 Xcode 提取的文件。不会下载任何东西，也不会改动或删除里面的文件；缺文件时报错说明缺哪个。iOS 17–18 要经典个性化镜像（`BuildManifest.plist`、`Image.dmg`、`Image.dmg.trustcache`）。不设时用数据目录下的 `ddi/`（iOS 17–18 是 `ddi/personalized/`），由 `scripts/extract-ddi-from-xcode.py` 写入。见 [docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md) |
-| `SCREEN_W` / `SCREEN_H` | HID 后备路线换算坐标用的屏幕尺寸（点）：WDA 不可用、又没有这台设备的尺寸记录时才用，比如 WDA 从没连上过，或切到记录里没有尺寸的设备。不分设备，接多台时要小心 |
-| `ICTL_LOG` | 日志级别，例如 `info,ictl_wda::http=debug` 记录每个 WDA 请求的耗时 |
+| `ICTL_DDI_DIR` | 另一个开发者镜像目录，放你自己从 Xcode 提取的文件。不会下载任何东西，也不会改动或删除里面的文件；缺文件时报错说明缺哪个。不设时用数据目录下的 `ddi/`，由 `scripts/extract-ddi-from-xcode.py` 写入。**请确认 Xcode 许可协议（EULA）是否允许你的具体用途。**见 [docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md) |
+| `SCREEN_W` / `SCREEN_H` | 屏幕尺寸（点）：还没有这台设备的尺寸记录时才用（屏幕从没读到过）。不分设备，接多台时要小心 |
+| `ICTL_LOG` | 日志级别，例如 `info,ictl_device=debug` 记录每个设备请求 |
 | `ICTL_FFMPEG` | ffmpeg 的路径（控制台的 H.264 画面；macOS 上只是 VideoToolbox 的备用）。默认在 `PATH` 里找，macOS 上还会找 Homebrew 的位置 |
 
 ## 目录和控制接口

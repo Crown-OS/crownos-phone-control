@@ -18,7 +18,6 @@ ictl-ax = { workspace = true, optional = true }
 ictl-mcp.workspace = true
 ictl-update = { workspace = true, features = ["cli"] }
 ictl-viewer = { workspace = true, features = ["cli"] }
-ictl-wda = { workspace = true, optional = true }
 clap = { workspace = true, features = ["string"] }
 clap_complete.workspace = true
 console.workspace = true
@@ -39,9 +38,9 @@ ictl-viewer = { workspace = true, features = ["test-hooks"] }
 tempfile.workspace = true
 
 [features]
-# `iphone-control debug …` 真机诊断子命令（直接调设备层和 WDA，不经守护进程），开发时用，默认不编进去：
+# `iphone-control debug …` 真机诊断子命令（直接调设备层，不经守护进程），开发时用，默认不编进去：
 #   cargo build --features debug-cmds
-debug-cmds = ["dep:ictl-wda", "dep:ictl-ax", "ictl-device/debug-cmds"]
+debug-cmds = ["dep:ictl-ax", "ictl-device/debug-cmds"]
 
 # `cargo deb -p iphone-control` (release workflow): the Debian/Ubuntu package
 [package.metadata.deb]
@@ -51,7 +50,7 @@ copyright = "Derrors"
 license-file = ["../../LICENSE", "0"]
 extended-description = """\
 Lets an AI agent operate a real iPhone or iPad over USB or Wi-Fi: a long-running daemon owns the phone (tunnel, \
-native iOS 27+ control or WebDriverAgent, HID) and exposes it to Claude Code or any MCP client, plus a control page in \
+native control of iOS 27 and later, HID) and exposes it to Claude Code or any MCP client, plus a control page in \
 the browser that hands tasks to a local Claude Code or Codex. Runs as a systemd user service; see /usr/share/doc/iphone-control."""
 section = "utils"
 priority = "optional"

@@ -1,9 +1,8 @@
 //! `iphone-control viewer`: a page on 127.0.0.1 to watch the phone live, act on it with the mouse, look at its
 //! state, apps and elements, and hand tasks to a local AI agent (see [`crate::agent`]).
 //!
-//! - `GET /` the page, `GET /stream` WDA's MJPEG stream (port 9100 on the phone, over usbmuxd, read-only; repeated
-//!   frames dropped), `GET /video` the same frames as H.264 when ffmpeg can encode them ([`ictl_video`]), about
-//!   1/15 of the traffic.
+//! - `GET /` the page, `GET /video?src=device` the phone's own HEVC video, `GET /video` (or `/stream`) the same
+//!   video as H.264 for a browser that can't decode HEVC ([`ictl_video`]).
 //! - `GET /api/{info,daemon,status,devices,apps,elements}`: the daemon's answers as JSON for the page; `GET /api/alert`
 //!   a system alert on the phone with its buttons (the phone's own video can leave it out, see `api::alert`).
 //! - `POST /api/{tap,swipe,long_press,type,button,launch_app,terminate_app,open_url,tap_element,wait_for,select}`
@@ -12,7 +11,7 @@
 //! - `/api/agent/…`: available agents, starting a task (optionally limited to some apps), its events (server-sent events), and pause / resume /
 //!   take over / hand back / stop / confirm.
 //!
-//! Protections, same model as `wda-bridge`: it binds to the loopback address only, every request needs a
+//! Protections: it binds to the loopback address only, every request needs a
 //! loopback `Host` (against DNS rebinding), every action also needs an `Origin` of this very page and a JSON
 //! content type (against other web pages posting to it), and a read whose `Sec-Fetch-Site` says another site
 //! sent it is refused (reading elements unlocks the phone). Every request needs the login ([`auth`]), from this
@@ -124,7 +123,6 @@ struct Ctx {
     /// Shared HEVC-to-H.264 transcoders keyed by `(UDID, low)` so multiple tabs share one ffmpeg process
     hevc: ictl_video::transcode::HevcHub,
     /// The phones' MJPEG streams, one per phone for all its pages
-    mjpeg: ictl_video::hub::MjpegHub,
     /// HTTPS on the same port (`--lan`); plain HTTP from the network is then sent there
     tls: Option<Arc<tls::Tls>>,
     /// MCP over HTTP at `/mcp` (`--mcp`, on by default)
@@ -454,8 +452,8 @@ pub async fn run(
                 )
             } else {
                 ictl_l10n::tr!(
-                    "注意:已对局域网开放,但没有 HTTPS(--tls off):令牌和画面都以明文经过局域网。从局域网地址打开时浏览器不提供 WebCodecs,画面是 MJPEG。",
-                    "Note: open to the local network without HTTPS (--tls off): the token and the picture cross the network in the clear. Opened at a network address, browsers don't offer WebCodecs, so the picture is MJPEG."
+                    "注意:已对局域网开放,但没有 HTTPS(--tls off):令牌和画面都以明文经过局域网。从局域网地址打开时浏览器不提供 WebCodecs,没有画面。",
+                    "Note: open to the local network without HTTPS (--tls off): the token and the picture cross the network in the clear. Opened at a network address, browsers don't offer WebCodecs, so there is no picture."
                 )
             }
         );
@@ -499,7 +497,6 @@ pub async fn run(
         acks: Arc::default(),
         transcoders: Default::default(),
         hevc: Default::default(),
-        mjpeg: Default::default(),
         tls,
         mcp: mcp_svc,
         mcp_sessions,
@@ -514,18 +511,31 @@ pub async fn run(
     tokio::spawn(ictl_l10n::scope(lang, async move {
         match ictl_video::Encoders::detect_cached(Some(&shared)).await {
             Ok(e) => {
-                println!("{}", ictl_l10n::trf!("画面编码:H.264,{}", "Picture: H.264, {}", e.describe()));
+                println!(
+                    "{}",
+                    ictl_l10n::trf!(
+                        "画面编码:手机的 HEVC 视频;浏览器解不了 HEVC 时转成 H.264,{}",
+                        "Picture: the phone's HEVC video; H.264 for a browser that can't decode HEVC, {}",
+                        e.describe()
+                    )
+                );
                 println!(
                     "{}",
                     ictl_l10n::tr!(
-                        "  浏览器不支持 WebCodecs 时自动改用 MJPEG;改设置见 IPHONE_CONTROL_VIEWER_CODEC、IPHONE_CONTROL_VIEWER_QP",
-                        "  Browsers without WebCodecs get MJPEG; settings: IPHONE_CONTROL_VIEWER_CODEC, IPHONE_CONTROL_VIEWER_QP"
+                        "  改设置见 IPHONE_CONTROL_VIEWER_CODEC、IPHONE_CONTROL_VIEWER_QP",
+                        "  Settings: IPHONE_CONTROL_VIEWER_CODEC, IPHONE_CONTROL_VIEWER_QP"
                     )
                 );
                 let _ = video_tx.send(VideoState::Ready(e));
             }
             Err(why) => {
-                println!("{}", ictl_l10n::trf!("画面编码:MJPEG({why})", "Picture: MJPEG ({why})"));
+                println!(
+                    "{}",
+                    ictl_l10n::trf!(
+                        "画面编码:只用手机的 HEVC 视频,浏览器解不了 HEVC 时没有画面({why})",
+                        "Picture: the phone's HEVC video only; a browser that can't decode HEVC gets no picture ({why})"
+                    )
+                );
                 let _ = video_tx.send(VideoState::Unavailable);
             }
         }
@@ -786,7 +796,6 @@ pub async fn serve_test_mcp(data_dir: &Path, socket: &Path, login_token: &str) -
         acks: Arc::default(),
         transcoders: Default::default(),
         hevc: Default::default(),
-        mjpeg: Default::default(),
         feeds: Mutex::default(),
         tls: None,
         mcp: Some(mcp_svc),

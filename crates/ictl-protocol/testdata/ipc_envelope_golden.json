@@ -70,14 +70,6 @@
       "wire": "{\"expect_udid\":\"00008130-00000000000000AA\",\"lang\":\"en\",\"low_bandwidth\":true,\"op\":\"screen_stream\"}\n"
     },
     {
-      "name": "open_mjpeg_stream_zh",
-      "wire": "{\"expect_udid\":\"00008130-00000000000000AA\",\"lang\":\"zh\",\"op\":\"mjpeg_stream\"}\n"
-    },
-    {
-      "name": "open_wda_forward_zh",
-      "wire": "{\"lang\":\"zh\",\"op\":\"wda_forward\",\"udid\":\"00008130-00000000000000AA\"}\n"
-    },
-    {
       "name": "open_task_plain_zh",
       "wire": "{\"apps\":[\"com.apple.Preferences\"],\"lang\":\"zh\",\"op\":\"task_open\",\"owner\":\"claude\",\"title\":\"看设置\"}\n"
     },

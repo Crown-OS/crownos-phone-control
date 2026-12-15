@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+CrownOS 分支：只支持 iOS 27 及以上，经原生控制，不用 Apple ID，手机上什么都不装。
+
+### 升级注意事项
+
+- 只能控制 iOS 27 及以上。更低版本的手机在 `status` 和 `doctor` 里提示「请先更新手机」，也不能启用 Wi-Fi 控制。
+- 删除了 WebDriverAgent、Apple ID 登录与签名：`login`、`sign`、`resign`、`wda-bridge` 命令、`ICTL_IOS_BACKEND=wda` 和签名相关设置都没有了。还设着的已删除设置，`doctor` 会列出来。数据目录里的 `account/`、`wda/` 不再使用，可以删掉。
+- 开发者镜像只从你自己的 Xcode 取（`scripts/extract-ddi-from-xcode.py`，`docs/xcode-ddi.md`），从不下载。不再读取 iOS 17–18 的镜像（`ddi/personalized/`）。
+- 控制台画面是手机自己的 HEVC 视频，浏览器解不了 HEVC 时由 ffmpeg 转成 H.264；不再有 MJPEG 画面。
+
+### 改进
+
+- 能控制以后，`status`、`doctor`、`setup` 和控制台都提示：请确认 Xcode 许可协议（EULA）是否允许你的具体用途。
+- 开发者镜像查询连续三次超时（手机要重新配对）时，`status` 和 `doctor` 说明怎么重新配对，`setup` 会提议重新配对（`idevicepair pair`，再在手机上点「信任」）。
+- 向苹果签名服务（TSS）的请求如实表明身份：`User-Agent: CrownOS-phone-control/1.0`，经 idevice 的分支 [Crown-OS/crownos-idevice](https://github.com/Crown-OS/crownos-idevice)。
+
 ## [0.5.1] - 2026-12-12
 
 Linux 上经 Wi-Fi 控制更快。

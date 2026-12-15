@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use account::{passcode, read_line, read_secret};
 use anyhow::bail;
-use bridge::wda_bridge;
 use clap::{Parser, Subcommand};
 use client::print_text;
 use ictl_daemon::config::env as env_nonempty;
@@ -22,7 +21,6 @@ use status::{notify_test, status};
 use viewer_cmd::{ViewerAt, viewer_token};
 
 mod account;
-mod bridge;
 mod client;
 mod completions;
 #[cfg(feature = "debug-cmds")]
@@ -40,7 +38,7 @@ mod viewer_cmd;
 #[derive(Parser)]
 #[command(name = "iphone-control", version, about = ictl_l10n::tr!("在 Linux 或 macOS 上控制 iPhone，并提供 MCP 工具", "Control an iPhone from Linux or macOS, with MCP tools"))]
 struct Cli {
-    #[arg(help = ictl_l10n::tr!("数据根目录（账号、描述文件、日志等）。默认：root 是 /var/lib/iphone-control，普通用户是 ~/.local/share/iphone-control", "Data directory (account, provisioning profiles, logs, ...). Default: /var/lib/iphone-control for root, ~/.local/share/iphone-control for a regular user"))]
+    #[arg(help = ictl_l10n::tr!("数据根目录（配置、开发者镜像、日志等）。默认：root 是 /var/lib/iphone-control，普通用户是 ~/.local/share/iphone-control", "Data directory (settings, developer disk image, logs, ...). Default: /var/lib/iphone-control for root, ~/.local/share/iphone-control for a regular user"))]
     #[arg(long, env = ictl_daemon::protocol::env::DATA_DIR, default_value_os_t = protocol::default_data_dir())]
     data_dir: PathBuf,
     #[arg(help = ictl_l10n::tr!("守护进程控制接口。默认：root 是 /run/iphone-control/ctl.sock，普通用户是 $XDG_RUNTIME_DIR/iphone-control/ctl.sock", "Daemon control socket. Default: /run/iphone-control/ctl.sock for root, $XDG_RUNTIME_DIR/iphone-control/ctl.sock for a regular user"))]
@@ -102,7 +100,7 @@ enum Command {
     },
     #[command(about = ictl_l10n::tr!("逐层诊断，每项失败都给出修复办法", "Layer-by-layer health check with a fix for each failure"))]
     Doctor,
-    #[command(about = ictl_l10n::tr!("设置引导：语言、代理、后台服务、配对、开发者模式、Apple ID、安装 WDA、自动解锁、通知、注册 MCP（可重复运行，做过的步骤跳过）", "Guided setup: language, proxy, background service, pairing, Developer Mode, Apple ID, WDA, auto-unlock, notifications, MCP registration (safe to re-run; done steps are skipped)"))]
+    #[command(about = ictl_l10n::tr!("设置引导：语言、代理、后台服务、配对、开发者模式、自动解锁、通知、注册 MCP（可重复运行，做过的步骤跳过）", "Guided setup: language, proxy, background service, pairing (again, when the phone stops answering), Developer Mode, auto-unlock, notifications, MCP registration (safe to re-run; done steps are skipped)"))]
     Setup {
         #[arg(help = ictl_l10n::tr!("重新设置：全部重走，或只改其中一项", "Set up again: all of it, or one part"))]
         #[arg(long)]
@@ -136,11 +134,6 @@ enum Command {
         #[arg(help = ictl_l10n::tr!("UDID、设备名或 auto", "UDID, device name or auto"))]
         device: String,
     },
-    #[command(about = ictl_l10n::tr!("显式把 WDA 桥接到 127.0.0.1 供外部工具使用（默认不监听任何端口）", "Explicitly expose WDA on 127.0.0.1 for other tools (by default no port is opened)"))]
-    WdaBridge {
-        #[arg(long, default_value_t = 8100)]
-        port: u16,
-    },
     #[command(about = ictl_l10n::tr!("浏览器里的控制台：实时画面上直接操作手机、看设备状态，把任务交给本机的 Claude Code 或 Codex 执行。默认只开在 127.0.0.1（--lan 也对局域网开放，走 HTTPS），要用令牌登录（iphone-control viewer token），操作都经守护进程（不开控制台时不监听任何端口）", "Control page in a browser: act on the live screen, see the device's state, and hand tasks to a local Claude Code or Codex. Serves 127.0.0.1 by default (--lan opens it to the local network too, over HTTPS), behind a login token (iphone-control viewer token); every action goes through the daemon (without the viewer no port is opened)"))]
     Viewer {
         #[arg(long, env = ictl_daemon::protocol::env::VIEWER_PORT, default_value_t = 8200)]
@@ -170,7 +163,7 @@ enum Command {
         #[command(subcommand)]
         action: task::TaskAction,
     },
-    #[command(about = ictl_l10n::tr!("真机诊断（开发用，要用 `--features debug-cmds` 编译）。`wda`/`e2e`/`hid` 会和守护进程抢 XCTest、HID，先停掉守护进程", "Real-device diagnostics (for development, build with `--features debug-cmds`). `wda`/`e2e`/`hid` compete with the daemon for XCTest and HID, so stop the daemon first"))]
+    #[command(about = ictl_l10n::tr!("真机诊断（开发用，要用 `--features debug-cmds` 编译）。`hid` 会和守护进程抢 HID，先停掉守护进程", "Real-device diagnostics (for development, build with `--features debug-cmds`). `hid` competes with the daemon for HID, so stop the daemon first"))]
     #[cfg(feature = "debug-cmds")]
     #[command(hide = true)]
     Debug(debug::DebugArgs),
@@ -209,10 +202,10 @@ enum UpdateAction {
 enum ServiceAction {
     #[command(about = ictl_l10n::tr!("装成登录后自动启动的后台服务并启动（已有就直接启动）", "Set up the service that starts at login and start it (just start it if it exists)"))]
     Install,
-    #[command(about = ictl_l10n::tr!("停止并移除本程序装的后台服务（数据保留），后台启动的 WDA 也一并结束", "Stop and remove the service this program set up (data is kept), and the WDA launched in the background with it"))]
+    #[command(about = ictl_l10n::tr!("停止并移除本程序装的后台服务（数据保留）", "Stop and remove the service this program set up (data is kept)"))]
     Uninstall,
     Start,
-    #[command(about = ictl_l10n::tr!("停止后台服务；守护进程在后台启动的 WDA 也一并结束（restart 和升级不会）", "Stop the service, and the WDA the daemon launched in the background with it (restart and updates leave it running)"))]
+    #[command(about = ictl_l10n::tr!("停止后台服务", "Stop the service"))]
     Stop,
     #[command(about = ictl_l10n::tr!("重启，改过 ~/.config/iphone-control/env 后用", "Restart, after editing ~/.config/iphone-control/env"))]
     Restart,
@@ -329,7 +322,7 @@ fn main() -> anyhow::Result<()> {
 /// Sizes the Tokio runtime to the subcommand instead of spawning one worker thread per CPU core on every invocation.
 fn build_runtime(command: Option<&Command>) -> std::io::Result<tokio::runtime::Runtime> {
     let mut builder = match command {
-        Some(Command::Daemon | Command::WdaBridge { .. }) => {
+        Some(Command::Daemon) => {
             let mut b = tokio::runtime::Builder::new_multi_thread();
             b.worker_threads(2);
             b
@@ -444,7 +437,7 @@ fn prints_and_exits(command: Option<&Command>) -> bool {
 /// Rust starts every program with SIGPIPE ignored, so once the reader of stdout has gone (`iphone-control status |
 /// head -1`), the next write is an EPIPE error and `println!` panics on it (exit 101 and a panic message). Commands
 /// that only print a result get the usual behaviour back: the reader going away ends the process quietly, like any
-/// other command-line tool. Not for the long-running commands (daemon, mcp, viewer, wda-bridge), nor for those
+/// other command-line tool. Not for the long-running commands (daemon, mcp, viewer), nor for those
 /// that keep talking to the daemon across its restarts (update, service, setup): there a write to a socket or a
 /// child's pipe whose other end closed would end the process instead of returning an error it handles
 fn restore_sigpipe() {
@@ -547,7 +540,6 @@ async fn run(mut cli: Cli, named: Option<String>) -> anyhow::Result<()> {
         Command::Select { device } => {
             print_text(&cli.socket, Request::SelectDevice { device, source: Some("cli".into()) }).await
         }
-        Command::WdaBridge { port } => wda_bridge(&cli.socket, &cli.data_dir, port).await,
         Command::Viewer { port, lan, lan_hosts, tls, tls_cert, tls_key, mcp, action } => {
             let tls = viewer::tls::Setting { mode: tls, cert: tls_cert, key: tls_key };
             match action {
@@ -781,7 +773,6 @@ mod tests {
             &["mcp"],
             &["viewer"],
             &["viewer", "--lan"],
-            &["wda-bridge"],
             &["update"],
             &["update", "apply"],
             &["service", "restart"],
@@ -928,7 +919,7 @@ mod tests {
     #[test]
     fn runtime_builder_builds_for_each_subcommand_tier() {
         use clap::Parser;
-        for args in [&["i", "status"][..], &["i", "mcp"], &["i", "daemon"], &["i", "viewer"], &["i", "wda-bridge"]] {
+        for args in [&["i", "status"][..], &["i", "mcp"], &["i", "daemon"], &["i", "viewer"]] {
             let cli = super::Cli::try_parse_from(args).unwrap();
             let rt = super::build_runtime(cli.command.as_ref()).expect("runtime builds");
             let val = rt.block_on(async { 42 });

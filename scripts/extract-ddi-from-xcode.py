@@ -16,8 +16,8 @@ Put ONE of these in the input folder (default: ~/Downloads/CrownOS-Xcode):
   XcodeSystemResources_Full.pkg
                   the package in Xcode.app/Contents/Resources/Packages that installs the DDI
 
-The result goes to ${XDG_DATA_HOME:-~/.local/share}/iphone-control/ddi (the cryptex image) and
-ddi/personalized (the image of iOS 17-18), or to --output.
+The result goes to ${XDG_DATA_HOME:-~/.local/share}/iphone-control/ddi (the cryptex image), or to
+--output.
 
 Only the standard library is used. Each payload is checked against the SHA-384 digest in
 Apple's build manifest before it is written.
@@ -51,10 +51,6 @@ VARIANTS = {
             "Cryptex1,CryptexInfoPlist": "Image.dmg.cryptex_info",
             "Cryptex1,GenericVolume": "Image.dmg.root_hash",
         },
-    ),
-    "personalized": (
-        "PersonalizedDMG",
-        {"PersonalizedDMG": "Image.dmg", "LoadableTrustCache": "Image.dmg.trustcache"},
     ),
 }
 
@@ -281,12 +277,11 @@ def write_ddi(restore: Path, output: Path) -> list[str]:
     raw = (restore / "BuildManifest.plist").read_bytes()
     fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
     written = []
-    # The cryptex files go in `output` itself, the personalized ones in a folder beside them, as the daemon reads them.
-    for name, target in (("cryptex", output), ("personalized", output / "personalized")):
-        if write_variant(restore, plistlib.loads(raw), fmt, name, target):
-            written.append(f"{name}: {target}")
+    # The cryptex files go in `output` itself, as the daemon reads them.
+    if write_variant(restore, plistlib.loads(raw), fmt, "cryptex", output):
+        written.append(f"cryptex: {output}")
     if not written:
-        raise ExtractError("the build manifest describes no cryptex or personalized image")
+        raise ExtractError("the build manifest describes no cryptex image")
     return written
 
 

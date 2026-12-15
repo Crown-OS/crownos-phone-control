@@ -469,11 +469,14 @@ impl Daemon {
         unlock: &ictl_unlock::UnlockConfig,
     ) -> (String, StatusData) {
         let mut data = StatusData { native: true, ..Default::default() };
-        let mut lines = vec![ictl_l10n::tr!(
-            "控制方式: 原生(iOS 27 起不用 WDA:读界面经无障碍服务,触摸和按键经 HID)",
-            "Control: native (no WDA from iOS 27: the screen through the accessibility service, touches and keys through HID)"
-        )
-        .to_owned()];
+        let mut lines = vec![
+            ictl_l10n::tr!(
+                "控制方式: 原生(iOS 27 及以上:读界面经无障碍服务,触摸和按键经 HID)",
+                "Control: native (iOS 27 and later: the screen through the accessibility service, touches and keys through HID)"
+            )
+            .to_owned(),
+            ictl_l10n::trf!("注意: {}", "Note: {}", ictl_device::ddi::xcode_eula_notice()),
+        ];
         let device = g.conn.device().cloned();
         // Run lockdown lock-state check in parallel with the tunnel AX foreground query.
         let lock_fut = async {

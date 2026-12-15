@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use ictl_device::{Device, DeviceError};
 
 use crate::core::{Daemon, Inner, close_tunnel_only};
-use crate::detached::{self, StoppedWda};
 use crate::machine::DeviceState;
 
 use super::{ensure_ddi, then_wake};
@@ -63,8 +62,7 @@ pub(crate) fn liveness(found: Result<bool, String>, misses: &mut u32) -> Livenes
 }
 
 impl Daemon {
-    /// [`Self::online`] for a phone driven natively: the developer disk image mounted in the background (as before
-    /// WDA starts), then the accessibility service's handshake and a first read of the screen
+    /// [`Self::online`]: the developer disk image mounted in the background, then the accessibility service's handshake and a first read of the screen
     pub(super) async fn native_online(&self, g: &mut Inner, device: Device) {
         if g.session.preparing.as_ref().is_some_and(|h| h.is_finished()) {
             let h = g.session.preparing.take().expect("刚检查过");
@@ -72,11 +70,9 @@ impl Daemon {
                 Err((DeviceError::Idevice(ictl_l10n::trf!("准备任务异常：{e}", "Preparing task failed: {e}")), false))
             });
             match r {
-                Ok((mounted, stopped, prepared_tunnel)) => {
+                Ok((mounted, prepared_tunnel)) => {
                     g.dev.ddi_failures = 0;
-                    if let Some((udid, s)) = stopped {
-                        self.detached_stopped(&udid, s);
-                    }
+                    g.dev.query_timeouts = 0;
                     if let Some(v) = mounted {
                         if let Some(t) = prepared_tunnel {
                             Box::pin(t.close()).await;
@@ -97,9 +93,10 @@ impl Daemon {
                     match Box::pin(self.native_check(g, &device)).await {
                         Ok(()) => {
                             self.log.log(ictl_l10n::log_tr!(
-                                "原生控制就绪（无障碍服务、HID，不用 WDA）",
-                                "Native control ready (accessibility service and HID, no WDA)"
+                                "原生控制就绪（无障碍服务、HID）",
+                                "Native control ready (accessibility service and HID)"
                             ));
+                            self.log.log(ictl_device::ddi::xcode_eula_notice());
                             g.dev.alive_checked = Some(Instant::now());
                             g.dev.alive_misses = 0;
                             g.session.backoff.reset();
@@ -114,14 +111,28 @@ impl Daemon {
                     }
                 }
                 Err((DeviceError::PasswordProtected, _)) => {
+                    g.dev.query_timeouts = 0;
                     g.session.backoff.retry_after(Instant::now(), crate::machine::UNLOCK_RETRY);
                     self.set_state(g, DeviceState::NeedsUnlock);
                 }
                 Err((e, mount_failed)) => {
+                    if !mount_failed && matches!(e, DeviceError::Timeout(_)) {
+                        g.dev.query_timeouts += 1;
+                    } else {
+                        g.dev.query_timeouts = 0;
+                    }
                     if self.prepare_failed(g, &e, mount_failed) {
                         return;
                     }
-                    let e = ictl_l10n::trf!("开发者镜像：{e}", "Developer disk image: {e}");
+                    let e = if g.dev.query_timeouts >= crate::core::REPAIR_AFTER {
+                        ictl_l10n::trf!(
+                            "开发者镜像：{e}。{}",
+                            "Developer disk image: {e}. {}",
+                            crate::core::repair_pairing_hint()
+                        )
+                    } else {
+                        ictl_l10n::trf!("开发者镜像：{e}", "Developer disk image: {e}")
+                    };
                     self.log.log(&ictl_l10n::log_trf!("准备手机失败：{e}", "Preparing the phone failed: {e}"));
                     self.set_state(g, DeviceState::Preparing { last_error: Some(e) });
                 }
@@ -143,15 +154,7 @@ impl Daemon {
         if !matches!(g.conn.state, DeviceState::Preparing { .. }) {
             self.set_state(g, DeviceState::Preparing { last_error: None });
         }
-        let legacy = ictl_device::ddi::legacy(g.conn.info.as_ref().map_or(0, |i| i.major_version()));
-        let (cache, user_dir) = (self.cfg.ddi_cache_for(legacy), self.cfg.ddi_dir.clone());
-        // a WDA launched in the background before (WDA control earlier): not wanted now, ended once the image is up
-        // (AppService needs it). Legacy `state.json` records were eagerly migrated into `wda-adopt/` at startup
-        // (`legacy_pid_only = true`); an unreadable record is left alone.
-        let known = match crate::adopt::read(&self.cfg.adopt_dir(), &device.udid) {
-            Ok(Some(r)) => Some(r),
-            Ok(None) | Err(_) => None,
-        };
+        let (cache, user_dir) = (self.cfg.ddi_cache(), self.cfg.ddi_dir.clone());
         let Ok(lease) = self.cfg.maintenance_shared() else { return };
         let device_hold = g.conn.lease().map(crate::lease::Lease::hold);
         let wake = self.wake.clone();
@@ -159,23 +162,16 @@ impl Daemon {
             let _lease = lease;
             let _device_hold = device_hold;
             let mut t = device.open_tunnel().await.map_err(|e| (e, false))?;
-            let r = ensure_ddi(&device, &mut t, legacy, &cache, user_dir.as_deref()).await;
-            let stopped = match (&r, known.as_ref()) {
-                (Ok(_), Some(rec)) => {
-                    let expect = detached::expect_for(rec);
-                    Some((device.udid.clone(), detached::stop(&device, &mut t, rec.pid, expect).await))
-                }
-                _ => None,
-            };
+            let r = ensure_ddi(&mut t, &cache, user_dir.as_deref()).await;
             match r {
                 Ok(None) => {
                     // DDI was already mounted: keep the tunnel open so `native_check` reuses it directly.
-                    Ok((None, stopped, Some(Box::new(t))))
+                    Ok((None, Some(Box::new(t))))
                 }
                 Ok(Some(v)) => {
                     // Pre-mount RSD handshake lacks remoteAXService: close this tunnel so a fresh one is opened.
                     t.close().await;
-                    Ok((Some(v), stopped, None))
+                    Ok((Some(v), None))
                 }
                 Err(e) => {
                     t.close().await;
@@ -185,47 +181,16 @@ impl Daemon {
         })));
     }
 
-    /// What became of the WDA launched in the background earlier on `udid`, a phone driven natively: forgotten once
-    /// it is gone; one that may still run stays recorded (tried again the next time the phone is prepared)
-    fn detached_stopped(&self, udid: &str, s: StoppedWda) {
-        let pid = match s {
-            StoppedWda::Ended(pid) => {
-                self.log.log(&ictl_l10n::log_trf!(
-                    "已结束之前后台启动的 WDA（进程 {pid}）：原生控制不用它",
-                    "Stopped the WDA launched in the background earlier (pid {pid}): native control doesn't use it"
-                ));
-                pid
-            }
-            StoppedWda::NotRunning(pid) => pid,
-            StoppedWda::Failed(pid, e) => {
-                self.log.log(&ictl_l10n::log_trf!(
-                    "结束之前后台启动的 WDA（进程 {pid}）失败：{e}",
-                    "Stopping the WDA launched in the background earlier (pid {pid}) failed: {e}"
-                ));
-                return;
-            }
-        };
-        if let Ok(Some(r)) = crate::adopt::read(&self.cfg.adopt_dir(), udid)
-            && r.pid == pid
-            && let Err(e) = crate::adopt::remove(&self.cfg.adopt_dir(), udid)
-        {
-            tracing::warn!("removing the background WDA record of {udid} failed: {e}");
-        }
-    }
-
     /// Whether native control, ready until now, no longer works: the developer disk image went (unmounted by
     /// something else) or the tunnel can't be used. Then the phone is back to being prepared, and true
     async fn native_gone(&self, g: &mut Inner, device: &Device) -> bool {
         g.dev.alive_checked = Some(Instant::now());
-        let legacy = ictl_device::ddi::legacy(g.conn.info.as_ref().map_or(0, |i| i.major_version()));
         let found = tokio::time::timeout(LIVENESS_WAIT, async {
             let t = self.ensure_tunnel(g, device).await.map_err(|e| e.to_string())?;
             if !t.ax_supported() {
                 return Ok(false);
             }
-            let mounted =
-                if legacy { device.legacy_ddi_mounted().await } else { t.ddi_mounted().await.map(|v| v.is_some()) };
-            mounted.map_err(|e| e.to_string())
+            t.ddi_mounted().await.map(|v| v.is_some()).map_err(|e| e.to_string())
         })
         .await
         .unwrap_or_else(|_| Err(ictl_l10n::tr!("查询超时", "the check timed out").into()));

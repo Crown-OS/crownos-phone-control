@@ -1496,7 +1496,7 @@ mod tests {
             enc.give_up_stand_in_at(t0 + Duration::from_secs(10)),
             "concurrent hub within cooldown must still succeed to switch to x264"
         );
-        assert_eq!(enc.label(), Some("VideoToolbox"), "Kind::Native for WDA MJPEG must stay untouched");
+        assert_eq!(enc.label(), Some("VideoToolbox"), "Kind::Native must stay untouched");
 
         let cmd_during = enc
             .hevc_command_for_at(Some((430.0, 932.0)), 20, false, true, t0 + STAND_IN_COOLDOWN - Duration::from_secs(1))

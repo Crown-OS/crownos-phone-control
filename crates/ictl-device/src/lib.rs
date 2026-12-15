@@ -9,7 +9,7 @@
 //! - 剪贴板：CoreDevice pasteboardservice，HID 粘贴非 ASCII 文字用（[`Tunnel::paste_text`]）
 //! - App：installation_proxy（列出时过滤 `SBAppTags` 含 `hidden` 的后台服务，见 [`apps`]）、安装 IPA
 //!
-//! 不负责：WDA（见 `ictl-wda`）、状态机（见 `ictl-daemon`）。
+//! 不负责：状态机（见 `ictl-daemon`）。
 
 pub mod apps;
 pub mod ax;
@@ -36,8 +36,6 @@ use idevice::{
     cryptexd::{Cryptex1Assets, install_ddi, installed_ddi},
     installation_proxy::InstallationProxyClient,
     lockdown::LockdownClient,
-    misagent::MisagentClient,
-    mobile_image_mounter::ImageMounter,
     os_trace_relay::{OsTraceRelayClient, OsTraceRelayReceiver, stream_flags},
     provider::{IdeviceProvider, UsbmuxdProvider},
     rsd::RsdHandshake,
@@ -161,8 +159,7 @@ pub enum DeviceError {
     /// Preparing the pasteboard failed before the paste shortcut was sent.
     #[error("{0}")]
     PasteNotSent(ictl_l10n::Text),
-    /// 手机拒绝启动 App（[`Tunnel::launch_in_background`] 回了 NSError）。签名证书被吊销时就是这样：
-    /// 手机日志里 amfid 报 `The identity used to sign the executable is no longer valid`
+    /// 手机拒绝启动 App（启动请求回了 NSError，例如手机锁着）。
     #[error("{}", ictl_l10n::trf!("手机拒绝启动（{0}）", "The phone refused to launch it ({0})", .0))]
     LaunchRefused(String),
 }
@@ -529,51 +526,6 @@ impl Device {
         .await
     }
 
-    /// iOS 17–18: whether the classic personalized image is mounted (by us, Xcode or `devicectl`). A locked phone
-    /// or a dropped connection is an error, not «not mounted»
-    pub async fn legacy_ddi_mounted(&self) -> Result<bool> {
-        limit(ictl_l10n::text!("查询开发者镜像", "query the developer disk image"), QUERY, async {
-            let mut mounter = ImageMounter::connect(&*self.provider).await?;
-            match mounter.lookup_image("Personalized").await {
-                Ok(_) => Ok(true),
-                Err(IdeviceError::NotFound) => Ok(false),
-                Err(e) => Err(e.into()),
-            }
-        })
-        .await
-    }
-
-    /// iOS 17–18: mounts the classic personalized image from `dir` ([`ddi::PERSONALIZED_FILES`], checked by the
-    /// caller) through lockdown's `mobile_image_mounter` (cryptexd stalls there)
-    pub async fn mount_legacy_ddi(&self, dir: &std::path::Path) -> Result<()> {
-        let (image, trustcache, manifest) = (
-            tokio::fs::read(dir.join("Image.dmg")).await?,
-            tokio::fs::read(dir.join("Image.dmg.trustcache")).await?,
-            tokio::fs::read(dir.join("BuildManifest.plist")).await?,
-        );
-        limit(ictl_l10n::text!("挂载开发者镜像", "mount the developer disk image"), Duration::from_secs(180), async {
-            // Drop any idle kept lockdown session first, and close the ECID session before the mounter connects:
-            // idevice's ImageMounter note wants no active lockdown session held across opening the mounter
-            // (mount_personalized opens its own after).
-            self.clear_kept_lockdown();
-            let ecid = {
-                let mut lockdown = LockdownClient::connect(&*self.provider).await?;
-                // asked without a session, lockdown may answer GetProhibited
-                let pairing = idevice::provider::IdeviceProvider::get_pairing_file(&*self.provider).await?;
-                lockdown.start_session(&pairing).await?;
-                lockdown
-                    .get_value(Some("UniqueChipID"), None)
-                    .await?
-                    .as_unsigned_integer()
-                    .ok_or_else(|| DeviceError::Idevice("the phone gave no UniqueChipID".into()))?
-            };
-            let mut mounter = ImageMounter::connect(&*self.provider).await?;
-            mounter.mount_personalized(&*self.provider, image, trustcache, &manifest, None, ecid).await?;
-            Ok(())
-        })
-        .await
-    }
-
     /// 名称、型号、iOS 版本（USB 不需要配对；Wi-Fi 需配对并复用热 lockdown 会话）
     pub async fn info(&self) -> Result<DeviceInfo> {
         limit(ictl_l10n::text!("读设备信息", "read device info"), QUERY, self.info_inner()).await
@@ -617,15 +569,6 @@ impl Device {
             }
             Link::Wifi => info_wifi_on(&self.udid, &*self.provider, &self.provider.kept).await,
         }
-    }
-
-    /// 手机上装着的全部描述文件（.mobileprovision 原始内容，经 misagent 读）。装 App 时随包带的描述文件会留在这里，
-    /// 用它判断「这台手机上的 WDA 还能用多久」：同一个 Apple ID 给几台手机先后签过，每台装的是各自那一次签的
-    pub async fn installed_profiles(&self) -> Result<Vec<Vec<u8>>> {
-        limit(ictl_l10n::text!("读描述文件", "read provisioning profiles"), QUERY, async {
-            Ok(self.connect_service::<MisagentClient>().await?.copy_all().await?)
-        })
-        .await
     }
 
     pub async fn developer_mode_enabled(&self) -> Result<bool> {
@@ -702,7 +645,7 @@ impl Device {
         .await
     }
 
-    /// 经 usbmuxd 直连手机上的 TCP 端口（`iphone-control wda-bridge` 用）
+    /// 经 usbmuxd 直连手机上的 TCP 端口
     pub async fn connect_port(&self, port: u16) -> Result<Box<dyn idevice::ReadWrite>> {
         self.usb_provider()?;
         let dev = limit(ictl_l10n::text!("连接手机端口", "connect to a port on the phone"), QUERY, async {
@@ -970,8 +913,7 @@ pub struct Tunnel {
     pasteboard: pasteboard::PasteboardPool,
 }
 
-/// TCP to the phone's side of one authenticated tunnel: how WDA is reached over Wi-Fi, listening on that address only
-/// (docs/dev/wifi.md 5.5). Dead once the tunnel is closed
+/// TCP to the phone's side of one authenticated tunnel. Dead once the tunnel is closed
 #[derive(Debug, Clone)]
 pub struct TunnelConnector(AdapterHandle);
 
@@ -985,8 +927,7 @@ impl TunnelConnector {
 }
 
 impl Tunnel {
-    /// The phone's address inside the tunnel: what a WDA reached over Wi-Fi listens on (`USE_IP`). A new tunnel may
-    /// have another one
+    /// The phone's address inside the tunnel. A new tunnel may have another one
     pub fn server_address(&self) -> std::net::IpAddr {
         self.adapter.peer_ip()
     }
@@ -1225,35 +1166,6 @@ impl Tunnel {
         if self.app_service.as_ref().is_some_and(|h| !h.fresh_at(now)) {
             self.app_service = None;
         }
-    }
-
-    /// 在后台启动一个 App（DVT processcontrol，选项 `ActivateSuspended`），先结束已在运行的实例，返回进程号。
-    ///
-    /// 不带启动参数。前台启动（CoreDevice appservice，或 processcontrol 不带 `ActivateSuspended`）
-    /// 锁屏时会被 SpringBoard 拒绝（`RequestDenied … Locked`），后台启动不会（iPhone16,2 / iOS 27.0.1 真机）。
-    /// 用来启动 WDA 时，runner 自己合成测试配置，不需要主机持有 XCTest 会话（见 `docs/dev/wda-dependency-research.md`）。
-    /// `env` 是这个进程的环境变量（WDA 的 `USE_IP` 就靠它）
-    pub async fn launch_in_background(&mut self, bundle_id: &str, env: &[(&str, &str)]) -> Result<u64> {
-        use idevice::dvt::{
-            errors::DvtError, process_control::ProcessControlClient, remote_server::RemoteServerClient,
-        };
-        limit(ictl_l10n::text!("后台启动 App", "launch an app in the background"), Duration::from_secs(60), async {
-            let mut dvt: RemoteServerClient<Box<dyn idevice::ReadWrite>> =
-                RemoteServerClient::connect_rsd(&mut self.adapter, &mut self.handshake).await?;
-            let mut pc = ProcessControlClient::new(&mut dvt).await?;
-            let mut opts = plist::Dictionary::new();
-            opts.insert("StartSuspendedKey".into(), plist::Value::Boolean(false));
-            opts.insert("ActivateSuspended".into(), plist::Value::Boolean(true));
-            opts.insert("KillExisting".into(), plist::Value::Boolean(true));
-            match pc.launch_with_options(bundle_id, environment(env), Vec::new(), opts).await {
-                Ok(pid) => Ok(pid),
-                Err(IdeviceError::Dvt(DvtError::LaunchFailed(info))) => {
-                    Err(DeviceError::LaunchRefused(format_launch_error(&info)))
-                }
-                Err(e) => Err(e.into()),
-            }
-        })
-        .await
     }
 
     /// When each running process started, as the phone says (DVT deviceinfo `runningProcesses`, `startDate`): by
@@ -1580,22 +1492,6 @@ fn is_app_service_transport_error(e: &IdeviceError) -> bool {
     )
 }
 
-/// Formats a structured `NSError` from `ProcessControlClient::launch_with_options`, keeping the numeric
-/// `NSError code` visible whenever present alongside any decoded domain/description.
-fn format_launch_error(info: &idevice::utils::ns_error::NsErrorInfo) -> String {
-    match (info.format_message(), info.code) {
-        (Some(msg), Some(code)) if !msg.contains(&format!("code {code}")) => format!("NSError code {code}: {msg}"),
-        (Some(msg), _) => msg,
-        (None, Some(code)) => format!("NSError code {code}"),
-        (None, None) => "NSError".into(),
-    }
-}
-
-/// A launch's environment as processcontrol takes it
-fn environment(env: &[(&str, &str)]) -> plist::Dictionary {
-    env.iter().map(|(k, v)| ((*k).to_owned(), plist::Value::String((*v).to_owned()))).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1685,14 +1581,6 @@ mod tests {
         let zh = ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || e.to_string());
         let en = ictl_l10n::with_lang(ictl_l10n::Lang::En, || e.to_string());
         assert_eq!((zh.as_str(), en.as_str()), ("超时：读设备信息（0 秒）", "Timed out: read device info (0 s)"));
-    }
-
-    #[test]
-    fn the_launch_environment_is_a_dictionary_of_strings() {
-        let env = environment(&[("USE_IP", "127.0.0.1")]);
-        assert_eq!(env.len(), 1);
-        assert_eq!(env.get("USE_IP").and_then(plist::Value::as_string), Some("127.0.0.1"));
-        assert!(environment(&[]).is_empty());
     }
 
     #[test]
@@ -1848,42 +1736,6 @@ mod tests {
         let completed = close_adapter_bounded(std::future::pending::<()>(), Duration::from_millis(40)).await;
         assert!(!completed, "stalled adapter close must time out instead of blocking forever");
         assert!(started.elapsed() < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn launch_refused_formats_structured_ns_error_info() {
-        use idevice::utils::ns_error::NsErrorInfo;
-
-        let code_only = NsErrorInfo {
-            domain: None,
-            code: Some(3),
-            localized_description: None,
-            localized_failure_reason: None,
-            underlying: None,
-        };
-        assert_eq!(format_launch_error(&code_only), "NSError code 3");
-
-        let with_desc = NsErrorInfo {
-            domain: Some("FBSOpenApplicationServiceErrorDomain".into()),
-            code: Some(1),
-            localized_description: Some("The request to open failed.".into()),
-            localized_failure_reason: None,
-            underlying: None,
-        };
-        assert_eq!(format_launch_error(&with_desc), "NSError code 1: The request to open failed.");
-
-        let domain_and_code = NsErrorInfo {
-            domain: Some("DTXErrorDomain".into()),
-            code: Some(7),
-            localized_description: None,
-            localized_failure_reason: None,
-            underlying: None,
-        };
-        assert_eq!(format_launch_error(&domain_and_code), "DTXErrorDomain (code 7)");
-
-        let err = DeviceError::LaunchRefused(format_launch_error(&with_desc));
-        let zh = ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || err.to_string());
-        assert_eq!(zh, "手机拒绝启动（NSError code 1: The request to open failed.）");
     }
 
     /// B1-15: `jktcp` driver-exit I/O errors map to `DeviceError::TunnelClosed` (`is_tunnel_closed() == true`),

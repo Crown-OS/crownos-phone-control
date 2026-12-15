@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
 use crate::{
-    Response, SCREEN_KEYFRAME, ScreenMsg, TASK, TASK_STEP, TaskEvent, TaskInfo, open_mjpeg_stream, open_screen_stream,
-    open_task,
+    Response, SCREEN_KEYFRAME, ScreenMsg, TASK, TASK_STEP, TaskEvent, TaskInfo, open_screen_stream, open_task,
 };
 
 /// [`Request::TapElement`] 屏幕上找不到时边滑边找：`down` 看下面的内容（手指往上滑），否则看上面的；最多滑 `max` 次
@@ -133,11 +132,6 @@ pub enum Request {
     /// can't), then sends [`ScreenMsg`] messages on the same connection until either side closes it. The client may
     /// write [`SCREEN_KEYFRAME`] to ask for a keyframe. Use [`open_screen_stream`]
     ScreenStream,
-    /// WDA's MJPEG stream (the phone's port 9100) for the control page on iOS 17–26, so the viewer doesn't reach for the
-    /// phone itself (D2). Streaming: the daemon answers one line ([`Response::Text`] when it streams,
-    /// [`Response::Error`] when it can't), then passes on WDA's HTTP answer, headers and multipart frames as they come,
-    /// until either side closes. Use [`open_mjpeg_stream`]
-    MjpegStream,
     /// 区域单位为点；None 表示整屏
     Screenshot {
         region: Option<(f64, f64, f64, f64)>,
@@ -281,11 +275,6 @@ pub enum Request {
         udid: String,
         expect_token: String,
     },
-    /// `wda-bridge`: one connection to WDA's port on the device being controlled, relayed both ways once the answer
-    /// line says `streaming`. Refused while a task is active; ended when a task is opened or the device switched
-    WdaForward {
-        udid: String,
-    },
     /// 列出 USB 或 Wi-Fi 连接的设备，标出正在控制哪台
     ListDevices {
         /// Older clients cannot decode Data::Devices. Only send it when requested.
@@ -327,7 +316,7 @@ pub enum Request {
     InstallApp {
         path: String,
     },
-    /// Developer tools: remove an app (never the WebDriverAgent runner)
+    /// Developer tools: remove an app
     UninstallApp {
         app: String,
     },
@@ -529,7 +518,6 @@ impl Request {
             | Self::WebEval { .. } => true,
             Self::Status
             | Self::ScreenStream
-            | Self::MjpegStream
             | Self::Screenshot { .. }
             | Self::ListElements { .. }
             | Self::ListApps { .. }
@@ -542,7 +530,6 @@ impl Request {
             | Self::UnlockReset
             | Self::UnlockResetDevice { .. }
             | Self::SetupStep { .. }
-            | Self::WdaForward { .. }
             | Self::PinCurrent { .. }
             | Self::ListDevices { .. }
             | Self::WifiList

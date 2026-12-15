@@ -32,7 +32,7 @@ function buildScript(task) {
       { thought: tr('系统版本在「通用 › 关于本机」里，先点「通用」。'), tool: 'iphone_tap_element', args: { text: tr('通用') }, exec: () => aiTap('[data-act="set:general"]', tr('通用')) },
       { thought: tr('再点「关于本机」。'), tool: 'iphone_tap_element', args: { text: tr('关于本机') }, exec: () => aiTap('[data-act="set:about"]', tr('关于本机')) },
       { thought: tr('读出「iOS 版本」这一行。'), tool: 'iphone_list_elements', args: { filter: tr('iOS 版本') }, exec: () => { const l = labelsMatching(tr('iOS 版本')); return l.length ? { text: l[0], thumb: true } : { error: true, text: tr('没找到「iOS 版本」') }; } }
-    ], summary: () => tr('这台设备的系统版本是 iOS 18.1。') };
+    ], summary: () => tr('这台设备的系统版本是 iOS 27.2。') };
     case 'alarms': return { steps: [
       look, launch(tr('时钟'), () => demoOpen('clock')),
       { thought: tr('底部有「闹钟」标签，点它。'), tool: 'iphone_tap_element', args: { text: tr('闹钟') }, exec: () => aiTap('[data-act="tab:alarm"]', tr('闹钟')) },
@@ -520,5 +520,5 @@ function renderManual() {
 }
 /* 系统弹窗（权限请求之类）：手机自己的视频里可能看不到（定位授权弹窗只剩变暗的屏幕），画面用它时问守护进程有没有，有就在
  * 画面上方显示弹窗的文字和按钮。点按钮是按坐标点手机上的那个按钮：按名字点会把「允许」点到「不允许」上。
- * 问一次要拿设备锁：在 App 里约 0.03 秒，前台是 SpringBoard（主屏幕、锁屏、或者弹窗正开着）时要问 WDA 弹窗文字，约 0.6 秒
+ * 问一次要拿设备锁：在 App 里约 0.03 秒，前台是 SpringBoard（主屏幕、锁屏、或者弹窗正开着）时要读弹窗文字，约 0.6 秒
  * （iPhone 15 Pro Max，iOS 27.0.1）。所以查得慢又没有弹窗时放慢到 6 秒一次，刚触摸或操作过的 3 秒内不问，免得按下排在它后面 */

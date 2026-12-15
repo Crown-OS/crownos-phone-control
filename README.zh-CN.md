@@ -1,3 +1,9 @@
+> **CrownOS 分支。**本分支只控制 **iOS 27 及以上**：不登录 Apple ID、不签名，手机上不装任何东西，也从不下载苹果的开发者镜像。开发者镜像从你自己的 Xcode 提取一次：把 Xcode 的文件放到 `~/Downloads/CrownOS-Xcode/`，运行 `scripts/extract-ddi-from-xcode.py`，见 [docs/xcode-ddi.md](docs/xcode-ddi.md)。本分支还没有自己的发行包：用 `cargo build --release` 从源码构建。
+>
+> **请确认 Xcode 许可协议（EULA）是否允许你的具体用途。**开发者镜像是苹果的文件，能用来做什么由它的许可决定。控制可用时，`status`、`doctor`、`setup`、控制台和 MCP 的 `iphone_status` 都会显示这条提示。
+>
+> 挂载开发者镜像时，守护进程向苹果的签名服务器（TSS）为你的手机申请票据，请求里如实标明 `CrownOS-phone-control/1.0`（经分支 [Crown-OS/crownos-idevice](https://github.com/Crown-OS/crownos-idevice)）。手机一直不应答开发者服务时，`status` 和 `doctor` 会说明，`iphone-control setup` 会提示重新配对。
+
 <div align="center">
   <a href="https://github.com/Derrors/iphone-control">
     <img src="docs/images/banner.zh-CN.svg" alt="iphone-control：让 AI agent 通过 USB 或 Wi-Fi 操作真实的 iPhone 与 iPad" width="100%">
@@ -7,12 +13,12 @@
 
   <p>
     一个 Rust 二进制，跑在 Linux 和 macOS 上，经 USB 或 Wi-Fi 控制 iPhone 和 iPad。<br>
-    不要 Xcode，不要付费开发者账号，不越狱；iOS 27 起连 Apple ID 都不用。
+    不要付费开发者账号，不越狱，不用 Apple ID，手机上什么都不装。
   </p>
 
   <p>
     <a href="https://github.com/Derrors/iphone-control/releases/latest"><img src="https://img.shields.io/github/v/release/Derrors/iphone-control?style=flat" alt="Release"></a>
-    <img src="https://img.shields.io/badge/iOS-27%2B%20%E6%8E%A8%E8%8D%90%20%C2%B7%2017%2B%20%E5%8F%AF%E7%94%A8-black?style=flat&logo=apple" alt="iOS：推荐 27+，17+ 可用">
+    <img src="https://img.shields.io/badge/iOS-27%2B-black?style=flat&logo=apple" alt="iOS：27 及以上">
     <img src="https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS-blue?style=flat" alt="平台：Linux 与 macOS">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/Derrors/iphone-control?style=flat" alt="License"></a>
     <br>
@@ -42,7 +48,7 @@ https://github.com/user-attachments/assets/c30c1eff-f016-4837-b8bc-9b90bc41b01a
   <img src="docs/images/features.zh-CN.svg" alt="设备控制（核心）：iOS 27 原生控制、USB 与 Wi-Fi 控制、18 个工具与批处理、多设备与多实例并行、人工把关与运行中纠偏、无人值守与自检告警。接入：本机接入、远程接入。控制台（可选）：60 fps 实时控制台" width="900">
 </p>
 
-- **手机上什么都不用装（iOS 27+）**：原生控制，读界面用系统的无障碍服务，点按和按键走 HID，启动 App 走 CoreDevice，几秒就绪。iOS 17–26 用 WebDriverAgent，用免费 Apple ID 签名，到期前自动重签。
+- **手机上什么都不用装（iOS 27+）**：原生控制，读界面用系统的无障碍服务，点按和按键走 HID，启动 App 走 CoreDevice，几秒就绪。
 - **USB 或 Wi-Fi**：插线时运行一次 `wifi on`，拔线后几秒内同一个 MCP 会话就切到 Wi-Fi 继续。
 - **为 agent 设计**：18 个 MCP 工具。可以按文字点元素，输入的文字会读回核对，每个操作都能顺带返回稳定后的屏幕，`iphone_batch` 一次最多执行 20 步。
 - **人始终说了算**：运行中的任务可以随时暂停、接管或插话改方向。付款、删除、发消息前必须等你确认，agent 也不能批准自己的任务。
@@ -55,7 +61,7 @@ https://github.com/user-attachments/assets/c30c1eff-f016-4837-b8bc-9b90bc41b01a
 | | **iphone-control** | Appium / Xcode WDA | iPhone 镜像类工具 | 模拟器 / `devicectl` |
 | --- | :---: | :---: | :---: | :---: |
 | 能在 Linux 上运行 | ✅ | ❌ 编译 WDA 需 macOS | ❌ | ❌ |
-| 免 Xcode、免付费账号 | ✅ | ❌ | ✅ | ❌ |
+| 免付费账号、不用签名 | ✅ | ❌ | ✅ | ❌ |
 | 手机上不装任何东西 | ✅ iOS 27+ | ❌ | ✅ | — |
 | 真机 USB 与 Wi-Fi | ✅ | 以 USB 为主 | Wi-Fi | 仅 `devicectl` |
 | 多台并行 | ✅ | ⚠️ 配置繁重 | ❌ | 仅模拟器 |
@@ -69,18 +75,15 @@ https://github.com/user-attachments/assets/c30c1eff-f016-4837-b8bc-9b90bc41b01a
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="website/public/architecture-zh-dark.svg">
-    <img src="website/public/architecture-zh-light.svg" alt="架构：AI 客户端经 stdio 调用 iphone-control mcp，可选的控制台经 HTTPS 服务浏览器和远程 agent，两者都经 Unix socket 交给守护进程。守护进程是核心：经 USB 或 Wi-Fi 操作 iPhone 或 iPad，iOS 27 起用原生控制，iOS 17–26 用 WebDriverAgent，控制台关着也照常运行" width="900">
+    <img src="website/public/architecture-zh-light.svg" alt="架构：AI 客户端经 stdio 调用 iphone-control mcp，可选的控制台经 HTTPS 服务浏览器和远程 agent，两者都经 Unix socket 交给守护进程。守护进程是核心：经 USB 或 Wi-Fi 操作 iPhone 或 iPad，用原生控制（iOS 27 及以上），控制台关着也照常运行" width="900">
   </picture>
 </p>
 
 手机由一个常驻的后台守护进程独占。本机的 AI 客户端经 stdio（`iphone-control mcp`）接入；别的机器经可选控制台提供的 HTTP MCP 接入，或者用 `mcp --url`。控制台关着时守护进程照常运行。
 
-> [!TIP]
-> **能用 iOS 27 及以上就用。**不用登录 Apple ID、不用签名，重启后也不用在手机上输「UI 自动化」的密码。
-
 ## 快速开始
 
-需要一部 iOS 17 及以上的 iPhone 或 iPad，一根能**传数据**的线，以及一台 Mac（macOS 11+）或 Linux 机器（x86_64 或 arm64）。iOS 26 及以下还要一个免费 Apple ID，建议专门注册一个。
+需要一部 iOS 27 及以上的 iPhone 或 iPad，一根能**传数据**的线，一台 Mac（macOS 11+）或 Linux 机器（x86_64 或 arm64），以及从你自己的 Xcode 提取的开发者镜像（[docs/xcode-ddi.md](docs/xcode-ddi.md)）。
 
 **1. 安装**
 
@@ -113,7 +116,7 @@ sudo apt install ./iphone-control_<版本>_amd64.deb && systemctl --user enable 
 iphone-control
 ```
 
-引导会带你完成配对、开发者模式、后台服务，并注册到 Claude Code 和 Codex；iOS 26 及以下还会给 WebDriverAgent 签名。自动解锁、通知和 Wi-Fi 是可选步骤。设置好以后，同一条命令显示状态。
+引导会带你完成配对、开发者模式、后台服务，并注册到 Claude Code 和 Codex。手机一直不应答时，它会提示重新配对。自动解锁、通知和 Wi-Fi 是可选步骤。设置好以后，同一条命令显示状态。
 
 **3. 直接吩咐 agent**
 
@@ -172,7 +175,7 @@ iphone-control
 
 ## 致谢
 
-基于 [idevice](https://github.com/jkcoxson/idevice)、[Impactor](https://github.com/claration/impactor) 和 [WebDriverAgent](https://github.com/appium/WebDriverAgent) 构建。
+Derrors 的 [iphone-control](https://github.com/Derrors/iphone-control)（MIT）的分支。基于 [idevice](https://github.com/jkcoxson/idevice) 构建。
 
 ## 许可证
 

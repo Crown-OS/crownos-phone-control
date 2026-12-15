@@ -220,9 +220,10 @@ impl Daemon {
             ))
         };
         match self.route(g) {
-            Route::Wda { client: w, .. } => w.active_app().await.map_err(|e| unknown(e.to_string())),
             Route::Native => Box::pin(self.native_foreground(g)).await.map_err(|e| unknown(e.to_string())),
-            Route::Hid | Route::Unavailable => Err(unknown(ictl_l10n::tr!("WDA 不可用", "WDA unavailable").into())),
+            Route::Hid | Route::Unavailable => {
+                Err(unknown(ictl_l10n::tr!("手机还没准备好", "The phone isn't ready yet").into()))
+            }
         }
     }
 
@@ -368,8 +369,8 @@ impl Daemon {
             Lane::Snapshot => unreachable!("handled above"),
             Lane::Task => {
                 return Response::error(ictl_l10n::tr!(
-                    "task_open、task_events、wda_forward 是流式请求，要用 open_task / task_events / wda-bridge 打开",
-                    "task_open, task_events and wda_forward are streaming requests: open them with open_task / task_events / wda-bridge"
+                    "task_open、task_events 是流式请求，要用 open_task / task_events 打开",
+                    "task_open and task_events are streaming requests: open them with open_task / task_events"
                 ));
             }
             Lane::Setup => {
@@ -699,7 +700,6 @@ impl Daemon {
                 g.cache.acted_at = Some(Instant::now());
                 // what an earlier swipe read is no starting point after this action (a tap right after a swipe would
                 // be found settled on the screen before the tap); a swipe sets it again as it ends
-                g.cache.swiped_tree = None;
                 g.cache.swiped_snap = None;
                 g.cache.screenshot = None;
                 if matches!(
@@ -762,7 +762,6 @@ impl Daemon {
             Request::ScreenStream => {
                 Err("screen_stream is a streaming request: open it with open_screen_stream".into())
             }
-            Request::MjpegStream => Err("mjpeg_stream is a streaming request: open it with open_mjpeg_stream".into()),
             Request::Screenshot { region, max_age_ms } => {
                 let r =
                     self.screenshot(g, region, Duration::from_millis(max_age_ms)).await.unwrap_or_else(Response::error);
@@ -890,7 +889,6 @@ impl Daemon {
             | Request::TaskFinish { .. }
             | Request::SelectDevice { .. }
             | Request::SetupStep { .. }
-            | Request::WdaForward { .. }
             | Request::PinCurrent { .. } => unreachable!("other lanes"),
         };
         let r = r.map(|t| Response::text_data(t, outcome, data)).unwrap_or_else(crate::error::Error::response);
@@ -943,7 +941,6 @@ pub(super) fn lane(req: &Request) -> Lane {
         | Request::TaskFinish { .. } => Lane::Task,
         Request::Status
         | Request::ScreenStream
-        | Request::MjpegStream
         | Request::Screenshot { .. }
         | Request::ListElements { .. }
         | Request::Tap { .. }
@@ -973,18 +970,13 @@ pub(super) fn lane(req: &Request) -> Lane {
         Request::SelectDevice { .. } => Lane::Select,
         Request::SetupStep { .. } => Lane::Setup,
         Request::PinCurrent { .. } => Lane::Select,
-        // a stream, served by the connection (`lib::serve_conn`)
-        Request::WdaForward { .. } => Lane::Task,
     }
 }
 
 /// These requests reach the endpoint check under Inner before they execute.
 pub(crate) fn checks_endpoint(req: &Request) -> bool {
     matches!(lane(req), Lane::Device)
-        && !matches!(
-            req,
-            Request::UnlockReset | Request::UnlockResetDevice { .. } | Request::ScreenStream | Request::MjpegStream
-        )
+        && !matches!(req, Request::UnlockReset | Request::UnlockResetDevice { .. } | Request::ScreenStream)
 }
 
 impl Daemon {

@@ -77,10 +77,6 @@ pub(super) async fn run(
     let mtu = if link == Link::Wifi && !args.device_mtu { "capped at 1280" } else { "device negotiation" };
     println!("CoreDeviceProxy/RSD: {:?}, MTU {mtu}", started.elapsed());
     if let Some(dir) = &args.mount_ddi {
-        anyhow::ensure!(
-            !ictl_device::ddi::legacy(info.major_version()),
-            "iOS 17–18 mount the DDI through lockdown; use debug ddi"
-        );
         if let Some(version) = tunnel.ddi_mounted().await? {
             println!("DDI already mounted ({version}); no transfer measured");
         } else {
@@ -128,11 +124,6 @@ async fn probe_lockdown_services(device: &Device) {
     match device.interface_rotation().await {
         Ok(rot) => println!("Lockdown springboardservices (rotation): {rot:?} ({:?})", t.elapsed()),
         Err(e) => println!("Lockdown springboardservices (rotation): ERR {e} ({:?})", t.elapsed()),
-    }
-    let t = Instant::now();
-    match device.installed_profiles().await {
-        Ok(profiles) => println!("Lockdown misagent (profiles): {} ({:?})", profiles.len(), t.elapsed()),
-        Err(e) => println!("Lockdown misagent (profiles): ERR {e} ({:?})", t.elapsed()),
     }
     let t = Instant::now();
     match device.list_apps(false).await {

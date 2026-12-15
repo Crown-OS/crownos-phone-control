@@ -1,5 +1,5 @@
-//! `iphone-control debug …`：真机诊断（`--features debug-cmds` 才编译）。直接调用设备层和 WDA 客户端，
-//! 不经守护进程。`wda`、`e2e` 会启动 XCTest、`hid` 会开屏幕媒体流，和守护进程同时跑会互相干扰：
+//! `iphone-control debug …`：真机诊断（`--features debug-cmds` 才编译）。直接调用设备层，
+//! 不经守护进程。`hid` 会开屏幕媒体流，和守护进程同时跑会互相干扰：
 //! 先停掉守护进程。
 
 use std::path::{Path, PathBuf};
@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
 use ictl_device::{Button, Device, ScreenSize};
-use ictl_wda::client::SPRINGBOARD;
 
 mod wifi;
 
@@ -40,8 +39,8 @@ enum Check {
         #[arg(long, default_value_t = 30)]
         restore_after: u64,
     },
-    /// 2c. 不经 WDA 读界面（remoteAXService，iOS 27 起）：打印用时、元素和 SpringBoard 盖在上面的东西，
-    /// 把转成的 WDA 式 XML 存到 `out`（含屏幕文字，用完删）。`watch` 秒内每次推送都再读一次
+    /// 2c. 读界面（remoteAXService）：打印用时、元素和 SpringBoard 盖在上面的东西，
+    /// 把转成的元素树 XML 存到 `out`（含屏幕文字，用完删）。`watch` 秒内每次推送都再读一次
     AxScreen {
         #[arg(long)]
         out: Option<PathBuf>,
@@ -60,161 +59,6 @@ enum Check {
         #[arg(long, default_value_t = 30)]
         minutes: u64,
     },
-    /// 5. 启动 WDA：读 /status、/source、/screenshot，最后停掉 runner
-    Wda {
-        bundle_id: String,
-        /// 等 WDA 就绪的秒数（排查「Enable UI Automation」时调大）
-        #[arg(long, default_value_t = 60)]
-        timeout: u64,
-    },
-    /// 阶段 1 完成标准：隧道 → 镜像 → WDA → 截图 → 读元素 → 点「设置」→ Home，每步以 WDA 报告的前台 App 为准。
-    /// 再用 HID 重做「点设置 → Home」一遍，确认 HID 点击真的生效
-    E2e {
-        bundle_id: String,
-        /// 截图保存位置
-        #[arg(long, default_value = "e2e.png")]
-        out: PathBuf,
-    },
-}
-
-const PREFERENCES: &str = "com.apple.Preferences";
-
-/// 等前台 App 变成 `want`，最多 8 秒；返回最后看到的前台 App
-async fn wait_foreground(wda: &ictl_wda::WdaClient<ictl_wda::http::DeviceTransport>, want: &str) -> String {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
-        let now = wda.active_app().await.unwrap_or_default();
-        if now == want || Instant::now() >= deadline {
-            return now;
-        }
-        tokio::time::sleep(Duration::from_millis(300)).await;
-    }
-}
-
-/// 一步的结果：打印并在失败时带上说明返回错误
-fn check(step: &str, t0: Instant, ok: bool, detail: String) -> anyhow::Result<()> {
-    let el = t0.elapsed().as_secs_f64();
-    if ok {
-        println!("{}", ictl_l10n::trf!("✓ {step}（{el:.2}s）{detail}", "✓ {step} ({el:.2}s){detail}"));
-        Ok(())
-    } else {
-        println!("{}", ictl_l10n::trf!("✗ {step}（{el:.2}s）{detail}", "✗ {step} ({el:.2}s){detail}"));
-        anyhow::bail!("{}", ictl_l10n::trf!("{step} 失败：{detail}", "{step} failed: {detail}"))
-    }
-}
-
-async fn e2e(device: &Device, legacy_ddi: bool, bundle_id: &str, out: &std::path::Path) -> anyhow::Result<()> {
-    let t = Instant::now();
-    let mut tunnel = device.open_tunnel().await?;
-    check(ictl_l10n::tr!("建隧道", "open tunnel"), t, true, String::new())?;
-
-    let t = Instant::now();
-    let ddi = if legacy_ddi {
-        device.legacy_ddi_mounted().await?.then(|| "personalized".to_owned())
-    } else {
-        tunnel.ddi_mounted().await?
-    };
-    check(
-        ictl_l10n::tr!("开发者镜像", "developer disk image"),
-        t,
-        ddi.is_some(),
-        ddi.unwrap_or_else(|| {
-            ictl_l10n::tr!("未挂载（先运行 ddi 子命令）", "not mounted (run the ddi subcommand first)").into()
-        }),
-    )?;
-
-    let t = Instant::now();
-    let (runner, mut wda) =
-        ictl_wda::WdaRunner::start(device.usb_provider()?, bundle_id, Duration::from_secs(60)).await?;
-    check(ictl_l10n::tr!("启动 WDA", "start WDA"), t, true, String::new())?;
-    let r = e2e_with_wda(&mut tunnel, &mut wda, out).await;
-    runner.stop();
-    r
-}
-
-async fn e2e_with_wda(
-    tunnel: &mut ictl_device::Tunnel,
-    wda: &mut ictl_wda::WdaClient<ictl_wda::http::DeviceTransport>,
-    out: &std::path::Path,
-) -> anyhow::Result<()> {
-    // 先回主屏，保证「设置」图标在当前页
-    let t = Instant::now();
-    wda.press_button("home").await?;
-    let now = wait_foreground(wda, SPRINGBOARD).await;
-    check(
-        ictl_l10n::tr!("回主屏", "home screen"),
-        t,
-        now == SPRINGBOARD,
-        ictl_l10n::trf!("前台 {now}", "foreground {now}"),
-    )?;
-
-    let t = Instant::now();
-    let png = wda.screenshot_png().await?;
-    std::fs::write(out, &png)?;
-    check(
-        ictl_l10n::tr!("WDA 截图", "WDA screenshot"),
-        t,
-        png.starts_with(b"\x89PNG"),
-        ictl_l10n::trf!("{} 字节 → {}", "{} bytes → {}", png.len(), out.display()),
-    )?;
-
-    let t = Instant::now();
-    let els = wda.elements().await?;
-    // 系统语言是中文或英文时主屏上「设置」的名字
-    let icon = els.iter().find(|e| matches!(e.label.as_str(), "设置" | "Settings") && e.kind == "Icon").cloned();
-    check(
-        ictl_l10n::tr!("读元素", "read elements"),
-        t,
-        icon.is_some(),
-        ictl_l10n::trf!(
-            "{} 个元素；「设置」{}",
-            "{} elements; “Settings” {}",
-            els.len(),
-            icon.as_ref().map_or(ictl_l10n::tr!("未找到", "not found").into(), |e| e.describe())
-        ),
-    )?;
-    let (x, y) = icon.unwrap().center;
-    let (x, y) = (x as f64, y as f64);
-
-    let t = Instant::now();
-    wda.tap(x, y).await?;
-    let now = wait_foreground(wda, PREFERENCES).await;
-    check(
-        ictl_l10n::tr!("WDA 点「设置」", "WDA tap “Settings”"),
-        t,
-        now == PREFERENCES,
-        ictl_l10n::trf!("前台 {now}", "foreground {now}"),
-    )?;
-
-    let t = Instant::now();
-    wda.press_button("home").await?;
-    let now = wait_foreground(wda, SPRINGBOARD).await;
-    check("WDA Home", t, now == SPRINGBOARD, ictl_l10n::trf!("前台 {now}", "foreground {now}"))?;
-
-    // HID 路线：同样的点击和 Home，以 WDA 的前台 App 判断是否生效
-    let screen = wda.screen_size().await?;
-    let t = Instant::now();
-    let hid = tunnel.hid(screen, ictl_device::FULL_BITRATE).await?;
-    check(ictl_l10n::tr!("打开 HID 会话", "open HID session"), t, true, String::new())?;
-    let r = async {
-        let t = Instant::now();
-        hid.tap(x, y).await?;
-        let now = wait_foreground(wda, PREFERENCES).await;
-        check(
-            ictl_l10n::tr!("HID 点「设置」", "HID tap “Settings”"),
-            t,
-            now == PREFERENCES,
-            ictl_l10n::trf!("前台 {now}", "foreground {now}"),
-        )?;
-        let t = Instant::now();
-        hid.press(Button::Home).await?;
-        let now = wait_foreground(wda, SPRINGBOARD).await;
-        check("HID Home", t, now == SPRINGBOARD, ictl_l10n::trf!("前台 {now}", "foreground {now}"))
-    }
-    .await;
-    // 停掉屏幕媒体流，否则手机端一直挂着
-    tunnel.close_hid().await;
-    r
 }
 
 fn claim_debug_device(data_dir: &Path, udid: &str) -> anyhow::Result<ictl_daemon::lease::Lease> {
@@ -229,8 +73,8 @@ fn claim_debug_device(data_dir: &Path, udid: &str) -> anyhow::Result<ictl_daemon
         ictl_daemon::lease::Claim::Held(h) => anyhow::bail!(
             "{}",
             ictl_l10n::trf!(
-                "{} 正被 {} 使用：先停掉它（debug 会和它争 XCTest、HID）",
-                "{} is in use by {}: stop it first (debug would compete with it for XCTest and HID)",
+                "{} 正被 {} 使用：先停掉它（debug 会和它争 HID）",
+                "{} is in use by {}: stop it first (debug would compete with it for HID)",
                 udid,
                 h.map(|h| h.by).unwrap_or_else(|| "?".into())
             )
@@ -250,15 +94,8 @@ pub async fn run(data_dir: &Path, udid: Option<&str>, args: DebugArgs) -> anyhow
     match args.check {
         Check::Wifi(_) => unreachable!("handled before the USB-only checks"),
         Check::Ddi { restore_dir } => {
-            // iOS 17–18: the classic personalized image through mobile_image_mounter, in `<restore_dir>/personalized`
-            let legacy = ictl_device::ddi::legacy(info.major_version());
-            let files = ictl_device::ddi::files_for(legacy);
             let mut t = device.open_tunnel().await?;
-            let mounted = if legacy {
-                device.legacy_ddi_mounted().await?.then(|| "personalized".to_owned())
-            } else {
-                t.ddi_mounted().await?
-            };
+            let mounted = t.ddi_mounted().await?;
             match mounted {
                 Some(v) => println!(
                     "{}",
@@ -269,14 +106,8 @@ pub async fn run(data_dir: &Path, udid: Option<&str>, args: DebugArgs) -> anyhow
                 ),
                 None => {
                     let t0 = Instant::now();
-                    let v = if legacy {
-                        let dir = ictl_device::ddi::require_complete(&restore_dir.join("personalized"), files)?;
-                        device.mount_legacy_ddi(&dir).await?;
-                        "personalized".to_owned()
-                    } else {
-                        let dir = ictl_device::ddi::require_complete(&restore_dir, files)?;
-                        t.mount_ddi(&dir).await?
-                    };
+                    let dir = ictl_device::ddi::require_complete(&restore_dir, &ictl_device::ddi::FILES)?;
+                    let v = t.mount_ddi(&dir).await?;
                     println!(
                         "{}",
                         ictl_l10n::trf!(
@@ -489,45 +320,6 @@ pub async fn run(data_dir: &Path, udid: Option<&str>, args: DebugArgs) -> anyhow
                     "{n} succeeded, {fails} failed, {:.1} MB total, slowest {worst:.2}s",
                     bytes as f64 / 1e6
                 )
-            );
-        }
-        Check::Wda { bundle_id, timeout } => {
-            let t0 = Instant::now();
-            let (runner, mut wda) =
-                ictl_wda::WdaRunner::start(device.usb_provider()?, &bundle_id, Duration::from_secs(timeout)).await?;
-            println!("{}", ictl_l10n::trf!("WDA 就绪，耗时 {:.1}s", "WDA ready in {:.1}s", t0.elapsed().as_secs_f64()));
-            println!("{}", ictl_l10n::trf!("屏幕 {:?}", "Screen {:?}", wda.screen_size().await?));
-            let t1 = Instant::now();
-            let xml = wda.source_xml().await?;
-            println!(
-                "{}",
-                ictl_l10n::trf!(
-                    "元素树 {} 字节，耗时 {:.2}s，解析出 {} 个元素",
-                    "Element tree {} bytes in {:.2}s, {} elements parsed",
-                    xml.len(),
-                    t1.elapsed().as_secs_f64(),
-                    wda.elements().await?.len()
-                )
-            );
-            let t2 = Instant::now();
-            println!(
-                "{}",
-                ictl_l10n::trf!(
-                    "截图 {} 字节，耗时 {:.2}s",
-                    "Screenshot {} bytes in {:.2}s",
-                    wda.screenshot_png().await?.len(),
-                    t2.elapsed().as_secs_f64()
-                )
-            );
-            runner.stop();
-            println!("{}", ictl_l10n::tr!("runner 已停止", "runner stopped"));
-        }
-        Check::E2e { bundle_id, out } => {
-            let t0 = Instant::now();
-            e2e(&device, ictl_device::ddi::legacy(info.major_version()), &bundle_id, &out).await?;
-            println!(
-                "{}",
-                ictl_l10n::trf!("全部通过，总耗时 {:.1}s", "All passed in {:.1}s", t0.elapsed().as_secs_f64())
             );
         }
     }

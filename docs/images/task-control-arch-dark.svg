@@ -85,7 +85,7 @@
   <rect x="324" y="424" width="268" height="152" rx="14" fill="#0d1117" stroke="#155e75" stroke-width="1.5"/>
   <text x="338" y="452" style="font-size:13px;font-weight:700;fill:#e6edf3">② 范围与确认（ictl-tasks/scope.rs）</text>
   <text x="338" y="478" style="font-size:11px;fill:#9198a1">• --app 白名单解析为 Bundle ID</text>
-  <text x="338" y="498" style="font-size:11px;fill:#9198a1">• 动作前查前台 App（AX / WDA）</text>
+  <text x="338" y="498" style="font-size:11px;fill:#9198a1">• 动作前查前台 App（无障碍服务）</text>
   <text x="338" y="518" style="font-size:11px;fill:#9198a1">• 越界 / 卸载 App / 敏感动作进 Waiting</text>
   <text x="338" y="538" style="font-size:11px;fill:#9198a1">• 批处理每步之间重检暂停/接管</text>
   <line x1="592" y1="500" x2="610" y2="500" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-brand)"/>
@@ -93,7 +93,7 @@
   <text x="626" y="452" style="font-size:13px;font-weight:700;fill:#e6edf3">③ 设备执行（双后端统一）</text>
   <text x="626" y="478" style="font-size:11px;fill:#9198a1">• 拿到设备锁后 Tasks::still 二次复核</text>
   <text x="626" y="498" style="font-size:11px;fill:#9198a1">• iOS 27+：原生 AX / HID / AppService</text>
-  <text x="626" y="518" style="font-size:11px;fill:#9198a1">• iOS 17–26：WebDriverAgent</text>
+  <text x="626" y="518" style="font-size:11px;fill:#9198a1">• 仅 iOS 27 及以上</text>
   <text x="626" y="538" style="font-size:11px;fill:#9198a1">• 写操作区分 NotSent/Sent/Unknown</text>
   <line x1="880" y1="500" x2="898" y2="500" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrow-brand)"/>
   <rect x="900" y="424" width="256" height="152" rx="14" fill="#0d1117" stroke="#155e75" stroke-width="1.5"/>

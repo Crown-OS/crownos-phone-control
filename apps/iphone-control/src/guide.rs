@@ -238,8 +238,7 @@ async fn configure_optional_wifi(cli: &Cli, udid: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Asked for the device set up, plugged in, not enrolled yet: native or WDA alike (iOS 17 and later; WDA is reached
-/// through the tunnel over Wi-Fi, docs/dev/wifi.md 5.5)
+/// Asked for the device set up, plugged in, not enrolled yet, on iOS 27 or later
 fn should_offer_wifi(snapshot: &ictl_daemon::core::Snapshot, udid: &str) -> bool {
     snapshot.link == Some(ictl_device::Link::Usb)
         && snapshot
@@ -700,13 +699,10 @@ mod tests {
         .unwrap();
         assert!(should_offer_wifi(&snap, "a"));
         assert!(!should_offer_wifi(&snap, "B"));
-        // a WDA device as well
-        snap.native = false;
-        assert!(should_offer_wifi(&snap, "A"));
-        // older than iOS 17: no CoreDevice tunnel, `wifi on` would refuse it
-        snap.device.as_mut().unwrap().product_version = "16.7".into();
-        assert!(!should_offer_wifi(&snap, "A"));
+        // older than iOS 27: not controlled, `wifi on` would refuse it
         snap.device.as_mut().unwrap().product_version = "26.7".into();
+        assert!(!should_offer_wifi(&snap, "A"));
+        snap.device.as_mut().unwrap().product_version = "27.2".into();
         assert!(should_offer_wifi(&snap, "A"));
         snap.link = Some(ictl_device::Link::Wifi);
         assert!(!should_offer_wifi(&snap, "A"));

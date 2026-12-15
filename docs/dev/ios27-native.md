@@ -1,6 +1,8 @@
 # iOS 27 上不用 WDA（原生控制）
 
-状态：0.2.7 起，iOS 27 及以上的手机默认走原生控制（#123）；设 `ICTL_IOS_BACKEND=wda` 可切回 WDA，iOS 26 及以下照旧使用 WDA。核心代码在 `crates/ictl-ax`、`crates/ictl-device/src/ax.rs` 和 `crates/ictl-daemon/src/tools/native/`（`ax.rs`、`hid.rs`、`app.rs`、`unlock.rs`），整体架构见[架构](../architecture.md)。早期探索背景见 [WDA 依赖调研](wda-dependency-research.md)。
+> **本分支（CrownOS）**：只控制 iOS 27 及以上，WebDriverAgent 路线已删除（[D29](../decisions.md)）。本文里关于 WDA、Apple ID 签名或 iOS 26 及以下的内容是上游的历史记录，不再适用。
+
+状态：0.2.7 起，iOS 27 及以上的手机走原生控制（#123）；本分支只控制 iOS 27 及以上（[D29](../decisions.md)）。核心代码在 `crates/ictl-ax`、`crates/ictl-device/src/ax.rs` 和 `crates/ictl-daemon/src/tools/native/`（`ax.rs`、`hid.rs`、`app.rs`、`unlock.rs`），整体架构见[架构](../architecture.md)。
 
 ## 1. 技术原理总览
 
@@ -47,7 +49,7 @@
 
 ## 4. 架构与模块分工
 
-- **`crates/ictl-ax`**：`remoteAXService` 的 DTX 会话。握手流程：`_notifyOfPublishedCapabilities:` → 等待 `deviceAPIVersion` → `clientNeedsAccessibility: true`；应答 `hostAPIVersion = 7`；对手机要求回执的消息逐条回空回执。自研帧读取（避免上游 `RemoteServerClient` 遇未知消息直接退出；阶段 5B D3 确认保留并补齐严格帧头校验：拒绝 `< 16 B` 负载头、`total_length < aux_length`、`total_length` 越界、`fragment_count == 0`、`fragment_id >= fragment_count`，见 [stage-5b-protocol-comparison.md](stage-5b-protocol-comparison.md)），无订阅者时通过顶层 bplist 快探测跳过未订阅推送的整树解码并预编码 `"processDataFromHost:"`（PR-4D-3）；两层 `NSKeyedArchive` 解码（含环检测与预算上限，仅解所需字段）；`tree::assemble` 按阅读顺序装配，`node::to_node` 直转 `ictl_ui::Source`。
+- **`crates/ictl-ax`**：`remoteAXService` 的 DTX 会话。握手流程：`_notifyOfPublishedCapabilities:` → 等待 `deviceAPIVersion` → `clientNeedsAccessibility: true`；应答 `hostAPIVersion = 7`；对手机要求回执的消息逐条回空回执。自研帧读取（避免上游 `RemoteServerClient` 遇未知消息直接退出；阶段 5B D3 确认保留并补齐严格帧头校验：拒绝 `< 16 B` 负载头、`total_length < aux_length`、`total_length` 越界、`fragment_count == 0`、`fragment_id >= fragment_count`，见 stage-5b-protocol-comparison.md（上游笔记，本分支已删）），无订阅者时通过顶层 bplist 快探测跳过未订阅推送的整树解码并预编码 `"processDataFromHost:"`（PR-4D-3）；两层 `NSKeyedArchive` 解码（含环检测与预算上限，仅解所需字段）；`tree::assemble` 按阅读顺序装配，`node::to_node` 直转 `ictl_ui::Source`。
 - **会话归属与自愈**：无障碍会话与 HID 会话一样归 `Tunnel` 持有并常驻复用，默认空闲 180 秒关闭（`AX_IDLE`，且不短于 HID 空闲时间）；每次复用缓存隧道前，`Daemon::ensure_tunnel` 先经 `Tunnel::is_closed()`（底层 `jktcp::AdapterHandle::is_closed()`，阶段 5A）预检驱动是否已退出，死隧道直接清理重建；连接断开重建但不重放写操作。若手机端 `axauditd` 偶发卡死导致读屏持续超时，守护进程自动通过 AppService 结束 `axauditd` 后重试（#152）。
 - **Lockdown 热会话复用（阶段 5B）**：`ictl-device/src/kept.rs` 保留 120 秒热认证 lockdown 会话（`Kept::lockdown`）与 `Kept::springboard`，除只读查询（`passcode_locked`、`wifi_connections`、Wi-Fi `info`，400 ms 热尝试上限）外，`CoreDeviceProxy`、`AMFI`、`Misagent`、`SpringBoardServices`、`InstallationProxy`、`os_trace_relay`、`crashreportmover`/`crashreportcopymobile`、`WebInspector` 等服务均经热 lockdown `StartService` RPC（1 s 热尝试上限，拿到 `(port, ssl)` 后立即归还热会话再建服务连接与服务 TLS，避免慢服务 TLS 误杀热 lockdown 或触发二次 `StartService`）复用同一认证会话，并按 `KeepAndFail`（健康设备态拒绝，留槽不重试）/ `DropAndFail`（安全、配对或断链错误，丢槽不重试）/ `DropAndRetry`（传输/过期/超时，丢旧重连一次）三类规则处理错误。USB 与纯 Wi-Fi 路径已在 iPhone（iOS 27.2.1）与 iPad（iPadOS 26.7.3，WDA）两台真机全量回归通过（2026-12-11/12）。
 - **守护进程路由与子模块**：`ICTL_IOS_BACKEND`（`auto` / `native` / `wda`）决定 iOS 27+ 路线（iOS 26 及以下始终 WDA）；原生工具实现拆分为 `tools/native/{ax,hid,app,unlock}.rs`。

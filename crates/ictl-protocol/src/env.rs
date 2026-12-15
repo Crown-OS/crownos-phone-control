@@ -167,38 +167,38 @@ impl RemovedVar {
 pub const REMOVED: &[RemovedVar] = &[
     RemovedVar {
         name: "ICTL_ANISETTE_URL",
-        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
-        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+        reason_zh: "只控制 iOS 27 及以上（原生控制，不签名），该项不再起作用",
+        reason_en: "only iOS 27 and later are controlled (natively, without signing); this setting no longer has any effect",
     },
     RemovedVar {
         name: "ICTL_WDA_UNSIGNED",
-        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
-        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+        reason_zh: "只控制 iOS 27 及以上（原生控制，不签名），该项不再起作用",
+        reason_en: "only iOS 27 and later are controlled (natively, without signing); this setting no longer has any effect",
     },
     RemovedVar {
         name: "RESIGN_CHECK_HOURS",
-        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
-        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+        reason_zh: "只控制 iOS 27 及以上（原生控制，不签名），该项不再起作用",
+        reason_en: "only iOS 27 and later are controlled (natively, without signing); this setting no longer has any effect",
     },
     RemovedVar {
         name: "RESIGN_MIN_DAYS",
-        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
-        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+        reason_zh: "只控制 iOS 27 及以上（原生控制，不签名），该项不再起作用",
+        reason_en: "only iOS 27 and later are controlled (natively, without signing); this setting no longer has any effect",
     },
     RemovedVar {
         name: "ICTL_IOS_BACKEND",
-        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
-        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+        reason_zh: "只控制 iOS 27 及以上（原生控制，不签名），该项不再起作用",
+        reason_en: "only iOS 27 and later are controlled (natively, without signing); this setting no longer has any effect",
     },
     RemovedVar {
         name: "ICTL_DDI_URL",
-        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
-        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+        reason_zh: "开发者镜像不再下载：从你自己的 Xcode 提取（docs/xcode-ddi.md），该项不再起作用",
+        reason_en: "the developer disk image is no longer downloaded: take it from your own Xcode (docs/xcode-ddi.md); this setting no longer has any effect",
     },
     RemovedVar {
         name: "ICTL_WDA_DETACHED",
-        reason_zh: "WDA 现已固定在后台启动，该项不再起作用",
-        reason_en: "WDA now always launches in the background; this setting no longer has any effect",
+        reason_zh: "只控制 iOS 27 及以上（原生控制，不签名），该项不再起作用",
+        reason_en: "only iOS 27 and later are controlled (natively, without signing); this setting no longer has any effect",
     },
     RemovedVar {
         name: "ICTL_MANAGE_USBMUXD",

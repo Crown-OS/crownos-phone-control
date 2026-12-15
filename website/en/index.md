@@ -4,7 +4,7 @@ layout: home
 hero:
   name: iphone-control
   text: Let AI agents use a real iPhone
-  tagline: USB or Wi-Fi control for real iPhones and iPads on Linux & macOS. Single Rust binary — no Xcode, no jailbreak, no Apple ID on iOS 27+.
+  tagline: USB or Wi-Fi control for real iPhones and iPads on Linux & macOS. Single Rust binary for iOS 27 and later — no jailbreak, no Apple ID, nothing installed on the phone.
   image:
     src: /logo.svg
     alt: iphone-control
@@ -22,7 +22,7 @@ hero:
 features:
   - icon: ⚡
     title: Native on iOS 27+
-    details: System AX, HID & CoreDevice — no app or Apple ID. iOS 17–26 uses auto-resigning WDA.
+    details: System AX, HID & CoreDevice — no app or Apple ID. The disk image comes from your own Xcode: please verify its license (EULA) for your use.
   - icon: 📶
     title: USB & Wi-Fi control
     details: Enable once over USB, then unplug. Linux discovers Wi-Fi phones itself, without needing network-capable usbmuxd.

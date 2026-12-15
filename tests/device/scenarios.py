@@ -16,7 +16,7 @@ Scenarios (the numbers are regression cases):
            Spotlight counts as typed the second time too (#143)
   delivery one Clock tab tap reports delivery and returns its selected state; a missing target leaves it selected
   collect  find a Clock tab without tapping it, then collect Settings rows from two different viewports
-  editing  replace and empty focused text, natively (#159) and through WDA (#162), read element-limit metadata (#160),
+  editing  replace and empty focused text (#159), read element-limit metadata (#160),
            and wait for a visible Clock tab to disappear (#161)
   fresh    a tap right after a cold start isn't swallowed (#13); then=elements shows the page after the tap,
            not the one before (#125)
@@ -26,8 +26,7 @@ Scenarios (the numbers are regression cases):
            and an app started right afterwards stays in front (#130)
   idle     after the daemon has closed the idle HID session, Home on the home screen and an app started right
            afterwards stays in front (#157); takes about 2 minutes (it waits for the session to close)
-  url      a link opened right after its app was terminated opens (#131; in Safari natively, in the default browser
-           through WDA); text on the web page can be waited for (#133)
+  url      a link opened right after its app was terminated opens (#131, in Safari); text on the web page can be waited for (#133)
   lock     the lock button locks within seconds, again and again (#59, #102, #105), including when the native HID
            session is closed (#331); the next action unlocks first and says so (#144); a tap right after unlocking
            isn't swallowed (#127)
@@ -300,7 +299,7 @@ async def delivery(p: Phone):
 
 
 def list_rows(items: list[dict]) -> set[tuple[str, str]]:
-    # Across native and WDA a Settings row can be a button, cell or its text child.
+    # A Settings row can be a button, cell or its text child.
     return {(e["type"], e["label"]) for e in items
             if e.get("type") in ("Button", "Cell", "StaticText") and e.get("label")}
 
@@ -460,8 +459,7 @@ async def url(p: Phone):
     err, text, dt, _ = await p.call("iphone_open_url", {"url": "https://example.com"})
     # iPad 的过渡动画中回答可能暂时写 DockFolderViewService；用实际前台状态核对启动结果。
     front = await p.front()
-    # natively a web link always opens in Safari; through WDA the system opens it in the default browser, which may be
-    # another one (Chrome): the app the answer names, in front and not the home screen, is as good
+    # a web link opens in Safari: the app the answer names, in front and not the home screen, is as good
     m = re.search(r"(?:前台|foreground) ([\w.-]+)", text)
     opened = m.group(1) if m else ""
     in_browser = dev.SAFARI in front or (bool(opened) and opened != dev.SPRINGBOARD and opened in front)
@@ -576,8 +574,8 @@ async def main() -> int:
         p = Phone(session, d)
         for name in names:
             print(f"--- {name}", flush=True)
-            # WDA restarting (below iOS 27 there is nothing else to fall back on) fails every call for a minute
-            # or two: wait for it instead of failing a whole scenario over it
+            # a phone still getting ready fails every call for a while: wait for it instead of failing a whole
+            # scenario over it
             t = time.time()
             while not dev.ready(await p.front()) and time.time() - t < 180:
                 await asyncio.sleep(3)

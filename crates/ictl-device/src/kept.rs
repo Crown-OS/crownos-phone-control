@@ -6,7 +6,7 @@
 //! the authenticated [`LockdownClient`] session warm lets:
 //! - read-only lockdown queries ([`Device::passcode_locked`], [`Device::wifi_connections`], Wi-Fi [`Device::info`])
 //!   finish in a single round trip; and
-//! - lockdown-started services (`springboardservices`, `amfi`, `misagent`, `CoreDeviceProxy`, `installation_proxy`,
+//! - lockdown-started services (`springboardservices`, `amfi`, `CoreDeviceProxy`, `installation_proxy`,
 //!   `crashreportmover`, `crashreportcopymobile`, `webinspector`, `os_trace_relay`) skip the lockdown connect and
 //!   TLS handshake via [`LockdownClient::start_service`] before opening the service socket and TLS session outside
 //!   the lockdown timeout.
@@ -101,7 +101,7 @@ impl Kept {
         self.springboard = None;
     }
 
-    /// Drops only the kept lockdown session (e.g. before iOS 17–18 legacy `ImageMounter` connects).
+    /// Drops only the kept lockdown session (tests only).
     pub(crate) fn clear_lockdown(&mut self) {
         self.lockdown = None;
     }
@@ -322,6 +322,7 @@ impl Device {
         self.kept().clear();
     }
 
+    #[cfg(test)]
     pub(crate) fn clear_kept_lockdown(&self) {
         self.kept().clear_lockdown();
     }
@@ -1513,8 +1514,6 @@ mod tests {
             assert_eq!(device.interface_rotation().await.unwrap(), Some(Rotation::TopToLeft));
             assert_eq!(state.start_services.lock().unwrap().len(), services_after_first_rot);
 
-            let profiles = device.installed_profiles().await.unwrap();
-            assert_eq!(profiles, vec![b"mock-profile".to_vec()]);
             device.reveal_developer_mode().await.unwrap();
             let user_apps = device.list_apps(false).await.unwrap();
             let sys_apps = device.list_apps(true).await.unwrap();
@@ -1545,7 +1544,6 @@ mod tests {
             for expected in [
                 "com.apple.amfi.lockdown",
                 "com.apple.springboardservices",
-                "com.apple.misagent",
                 "com.apple.mobile.installation_proxy",
                 "com.apple.os_trace_relay",
                 "com.apple.webinspector",
@@ -1556,7 +1554,7 @@ mod tests {
             }
 
             // Device::web_inspector call site: when webinspectord accepts TCP then immediately drops during TLS
-            // handshake (iPadOS 26 with Web Inspector off), web_inspector() must surface DeviceError::Io (for
+            // handshake (Web Inspector off), web_inspector() must surface DeviceError::Io (for
             // web.rs's closed_by_phone hint) without evicting or reopening the warm lockdown session.
             state.next_action.lock().unwrap().push_back(LockScript::SslOn(PORT_DROP_BEFORE_TLS));
             let Err(wi_tls_err) = device.web_inspector().await else {
@@ -1783,12 +1781,8 @@ mod tests {
             assert!(wifi_clone.kept().lockdown.is_none(), "disconnect_wifi must drop kept lockdown");
             assert!(wifi_clone.kept().springboard.is_none(), "disconnect_wifi must drop kept springboard");
 
-            // USB Device::disconnect_wifi is a no-op and leaves kept connections intact;
-            // mount_legacy_ddi clears kept lockdown before opening ImageMounter.
+            // USB Device::disconnect_wifi is a no-op and leaves kept connections intact.
             let dir = ictl_fs::short_temp_dir("ld");
-            std::fs::write(dir.join("Image.dmg"), b"").unwrap();
-            std::fs::write(dir.join("Image.dmg.trustcache"), b"").unwrap();
-            std::fs::write(dir.join("BuildManifest.plist"), b"").unwrap();
             let absent_mux = dir.join("absent.sock");
             let usb_ep =
                 Endpoint { udid: "TEST-USB-UDID".into(), device_id: 3, link: Link::Usb, network_address: None };
@@ -1801,9 +1795,6 @@ mod tests {
             );
             usb.disconnect_wifi();
             assert!(usb.kept().lockdown.is_some(), "disconnect_wifi must be a no-op on USB devices");
-
-            assert!(usb.mount_legacy_ddi(dir.path()).await.is_err());
-            assert!(usb.kept().lockdown.is_none(), "mount_legacy_ddi must clear kept lockdown before connecting");
         }
 
         #[tokio::test]

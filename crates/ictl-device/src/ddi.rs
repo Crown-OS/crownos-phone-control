@@ -1,9 +1,8 @@
-//! The Developer Disk Image (DDI) of iOS 17 and later.
+//! The Developer Disk Image (DDI) of iOS 27 and later.
 //!
 //! The DDI is Apple's file, so this fork never downloads it. Each user takes it from their own
 //! copy of Xcode with `scripts/extract-ddi-from-xcode.py` (see `docs/xcode-ddi.md`). The script
-//! writes it to the data directory (`ddi/`, and `ddi/personalized/` for iOS 17–18), or
-//! `ICTL_DDI_DIR` names another directory. The layout is the `Restore` directory that
+//! writes it to the data directory (`ddi/`), or `ICTL_DDI_DIR` names another directory. The layout is the `Restore` directory that
 //! `Cryptex1Assets::load` reads: `BuildManifest.plist` and the payloads under fixed names.
 
 use std::path::{Path, PathBuf};
@@ -13,24 +12,20 @@ use crate::{DeviceError, Result};
 /// Where the steps to get the DDI from Xcode are written down.
 pub const GUIDE: &str = "docs/xcode-ddi.md";
 
+/// Shown wherever control works (status, doctor, setup, the viewer, the daemon log): the DDI is Apple's file, taken
+/// from the user's own Xcode, so its license decides what it may be used for.
+pub fn xcode_eula_notice() -> &'static str {
+    ictl_l10n::tr!(
+        "请确认 Xcode 许可协议（EULA）是否允许你的具体用途：开发者镜像来自你自己的 Xcode，按它的条款使用。",
+        "Please verify the Xcode license (EULA) for your specific use case: the developer disk image comes from your own copy of Xcode and is used under its terms."
+    )
+}
+
 const BUILD_MANIFEST: &str = "BuildManifest.plist";
 
-/// The files of the cryptex image (iOS 26 and later, and iOS 17.4 and later over a tunnel).
+/// The files of the cryptex image, mounted through cryptexd over the CoreDevice tunnel.
 pub const FILES: [&str; 5] =
     ["BuildManifest.plist", "Image.dmg", "Image.dmg.trustcache", "Image.dmg.cryptex_info", "Image.dmg.root_hash"];
-
-/// iOS 17–18: the classic personalized image (mounted through `mobile_image_mounter`), next to the cryptex one
-pub const PERSONALIZED_FILES: [&str; 3] = ["BuildManifest.plist", "Image.dmg", "Image.dmg.trustcache"];
-
-/// Whether a phone takes the classic personalized image through mobile_image_mounter: iOS 17–18 (Apple went from
-/// 18 to 26; iOS 26 and later mount the cryptex image through cryptexd). 0 = version unreadable: cryptexd, as before
-pub fn legacy(major: u32) -> bool {
-    (1..26).contains(&major)
-}
-
-pub fn files_for(legacy: bool) -> &'static [&'static str] {
-    if legacy { &PERSONALIZED_FILES } else { &FILES }
-}
 
 /// A required file exists and is non-empty (rejects zero-byte truncated files).
 fn file_present(path: &Path) -> bool {
@@ -90,22 +85,6 @@ mod tests {
         std::fs::write(dir.join(FILES[4]), b"x").unwrap();
         assert!(cache_complete(dir, &FILES));
         assert!(require_complete(dir, &FILES).is_ok());
-    }
-
-    #[test]
-    fn only_ios_17_and_18_take_the_personalized_image_with_its_three_files() {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        manifest(dir);
-        std::fs::write(dir.join(PERSONALIZED_FILES[1]), b"x").unwrap();
-        let e = require_complete(dir, &PERSONALIZED_FILES).unwrap_err().to_string();
-        assert!(e.contains("Image.dmg.trustcache") && !e.contains("cryptex_info"), "{e}");
-        std::fs::write(dir.join(PERSONALIZED_FILES[2]), b"x").unwrap();
-        assert!(cache_complete(dir, &PERSONALIZED_FILES) && !cache_complete(dir, &FILES));
-        assert!(legacy(17) && legacy(18));
-        assert!(!legacy(26) && !legacy(27) && !legacy(0));
-        assert_eq!(files_for(true), PERSONALIZED_FILES);
-        assert_eq!(files_for(false), FILES);
     }
 
     #[test]

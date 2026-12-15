@@ -126,7 +126,6 @@ fn old_list_devices_requests_only_receive_the_text_format() {
 #[test]
 fn data_travels_with_the_text() {
     let status = Data::Status(StatusData {
-        wda_ready: true,
         locked: Some(false),
         foreground: Some("com.apple.springboard".into()),
         width: Some(430.0),
@@ -135,7 +134,7 @@ fn data_travels_with_the_text() {
     });
     let r = Response::text_data("WDA ready: True", Outcome::default(), Some(status));
     let s = serde_json::to_string(&r).unwrap();
-    assert!(s.contains(r#""data":{"type":"status","wda_ready":true"#), "{s}");
+    assert!(s.contains(r#""data":{"type":"status","locked""#), "{s}");
     assert_eq!(serde_json::from_str::<Response>(&s).unwrap(), r);
     let el = ElementData { kind: "Button".into(), label: "OK".into(), x: 1.0, y: 2.0, width: 3.0, height: 4.0 };
     let v = serde_json::to_value(Data::Elements {
@@ -290,7 +289,6 @@ fn all_request_variant_samples() -> Vec<Request> {
     vec![
         Request::Status,
         Request::ScreenStream,
-        Request::MjpegStream,
         Request::Screenshot { region: Some((1.0, 2.0, 30.0, 40.0)), max_age_ms: 500 },
         Request::ListElements { filter: "ok".into(), limit: 50, max_age_ms: 200, keep_locked: true },
         Request::ScrollCollect(ScrollCollect {
@@ -334,7 +332,6 @@ fn all_request_variant_samples() -> Vec<Request> {
         Request::UnlockResetDevice { udid: Some("PHONE-1".into()) },
         Request::SetupStep { udid: "PHONE-1".into(), step: SetupStepKind::PairStatus },
         Request::PinCurrent { udid: "PHONE-1".into(), expect_token: "boot:1".into() },
-        Request::WdaForward { udid: "PHONE-1".into() },
         Request::ListDevices { links: true },
         Request::Wifi { udid: Some("PHONE-1".into()), on: true },
         Request::WifiList,
@@ -375,7 +372,6 @@ fn all_request_variants_keep_stable_wire_op_names() {
         match r {
             Request::Status => "status",
             Request::ScreenStream => "screen_stream",
-            Request::MjpegStream => "mjpeg_stream",
             Request::Screenshot { .. } => "screenshot",
             Request::ListElements { .. } => "list_elements",
             Request::ScrollCollect(_) => "scroll_collect",
@@ -402,7 +398,6 @@ fn all_request_variants_keep_stable_wire_op_names() {
             Request::UnlockResetDevice { .. } => "unlock_reset_device",
             Request::SetupStep { .. } => "setup_step",
             Request::PinCurrent { .. } => "pin_current",
-            Request::WdaForward { .. } => "wda_forward",
             Request::ListDevices { .. } => "list_devices",
             Request::Wifi { .. } => "wifi",
             Request::WifiList => "wifi_list",
@@ -439,7 +434,7 @@ fn all_request_variants_keep_stable_wire_op_names() {
         let roundtrip: Request = serde_json::from_str(&wire).unwrap();
         assert_eq!(&roundtrip, req, "round-trip mismatch for op={want_op}");
     }
-    assert_eq!(ops.len(), 51, "update golden test list whenever Request variants change");
+    assert_eq!(ops.len(), 49, "update golden test list whenever Request variants change");
 }
 
 #[test]
@@ -461,7 +456,6 @@ fn all_data_variants_round_trip_and_never_fall_into_unknown() {
 
     let cases: Vec<Data> = vec![
         Data::Status(StatusData {
-            wda_ready: true,
             locked: Some(false),
             possibly_locked: false,
             foreground: Some("com.apple.Preferences".into()),
@@ -614,13 +608,12 @@ fn legacy_wire_fixtures_deserialize_compatibly() {
         Response::Image { jpeg_base64: "AA==".into(), caption: "cap".into(), geometry: None, device: None }
     );
     let legacy_status: Data = serde_json::from_str(
-        r#"{"type":"status","wda_ready":true,"locked":false,"possibly_locked":false,"foreground":null,"width":393.0,"height":852.0}"#,
+        r#"{"type":"status","locked":false,"possibly_locked":false,"foreground":null,"width":393.0,"height":852.0}"#,
     )
     .unwrap();
     assert_eq!(
         legacy_status,
         Data::Status(StatusData {
-            wda_ready: true,
             locked: Some(false),
             possibly_locked: false,
             foreground: None,
@@ -871,18 +864,12 @@ async fn capture_client_wire_cases() -> Vec<GoldenWireCase> {
     .unwrap();
     record("exchange_on_endpoint_swipe_en", &mut rx);
 
-    // 16–19: `stream_request_line` callers (`ScreenStream`, `MjpegStream`, `WdaForward`).
+    // 16–19: `stream_request_line` callers (`ScreenStream`).
     let _ = scope(Lang::Zh, open_screen_stream(&sock, Some(FAKE_UDID), false)).await.unwrap().unwrap();
     record("open_screen_stream_normal_zh", &mut rx);
 
     let _ = scope(Lang::En, open_screen_stream(&sock, Some(FAKE_UDID), true)).await.unwrap().unwrap();
     record("open_screen_stream_low_bandwidth_en", &mut rx);
-
-    let _ = scope(Lang::Zh, open_mjpeg_stream(&sock, Some(FAKE_UDID))).await.unwrap().unwrap();
-    record("open_mjpeg_stream_zh", &mut rx);
-
-    let _ = scope(Lang::Zh, open_wda_forward(&sock, FAKE_UDID)).await.unwrap().unwrap();
-    record("open_wda_forward_zh", &mut rx);
 
     // 20–22: `open_stream_with_timeout` callers (`TaskOpen`, `TaskEvents`).
     let apps = vec!["com.apple.Preferences".to_owned()];
@@ -1066,7 +1053,7 @@ fn all_request_variants_round_trip_through_envelope_with_all_meta_fields() {
     };
 
     let cases = all_request_variant_samples();
-    assert_eq!(cases.len(), 51);
+    assert_eq!(cases.len(), 49);
 
     for req in cases {
         let env = RequestEnvelope::new(req.clone(), full_meta.clone());

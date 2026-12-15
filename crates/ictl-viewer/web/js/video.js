@@ -99,7 +99,7 @@ function giveUpVideo(dev, permanent) {
     return;
   }
   const n = dev ? (V.devRetries = (V.devRetries || 0) + 1) : (V.offRetries = (V.offRetries || 0) + 1);
-  // A phone without WDA has no MJPEG fallback. Keep probing native video at the slowest rate while blank.
+  // There is no MJPEG fallback. Keep probing native video at the slowest rate while blank.
   if (n > VIDEO_RETRY_MS.length && !dev) return;
   V[key] = setTimeout(() => {
     V[key] = 0;
@@ -217,7 +217,7 @@ function renderFeed() {
   if (frame.hasAttribute('data-absent')) { dot.classList.add('wait'); txt.textContent = tr('等待设备连接'); return; }
   if (S.stream === 'error') { dot.classList.add('off'); txt.textContent = tr('画面断开 · 自动重试中'); return; }
   if (!dims()) { dot.classList.add('wait'); txt.textContent = tr('画面已连接 · 等待屏幕尺寸和方向，仅可观看'); return; }
-  const route = S.dstatus?.route === 'hid' ? tr('HID 后备') : S.dstatus?.route === 'native' ? tr('原生') : 'WDA';
+  const route = S.dstatus?.route === 'hid' ? tr('HID 后备') : tr('原生');
   const codec = V.on ? ` · ${V.codecName || 'H.264'}${V.label ? ` ${V.label}` : ''}${V.rate != null ? ` ${Math.round(V.rate / 1024)} KB/s` : ''}` : ' · MJPEG';
   const low = V.on && lowBandwidthOn() ? ` · ${tr('弱网模式')}` : '';
   txt.textContent = `${tr('实时画面')} · ${route}${codec}${low}${S.rtt != null ? ` · ${tr('操作往返')} ${S.rtt} ms` : ''}`;

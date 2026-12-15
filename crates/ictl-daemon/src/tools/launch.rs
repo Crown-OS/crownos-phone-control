@@ -46,9 +46,8 @@ impl Daemon {
         let bid = self.resolve_app(g, app).await?;
         self.ensure_unlocked(g).await?;
         let r = match self.route(g) {
-            Route::Wda { client: w, .. } => w.launch_app(&bid).await?,
             Route::Native => Box::pin(self.native_launch(g, &bid, None)).await?,
-            Route::Hid | Route::Unavailable => return Err(wda_unavailable(g)),
+            Route::Hid | Route::Unavailable => return Err(unavailable(g)),
         };
         let blocked = matches!(r, Launch::Blocked(_));
         let text = match r {
@@ -72,13 +71,12 @@ impl Daemon {
         let bid = self.resolve_app(g, app).await?;
         self.ensure_unlocked(g).await?;
         match self.route(g) {
-            Route::Wda { client: w, .. } => w.terminate_app(&bid).await?,
             Route::Native => {
                 if !Box::pin(self.native_terminate(g, &bid)).await? {
                     return Ok(ictl_l10n::trf!("{bid} 没在运行", "{bid} wasn't running"));
                 }
             }
-            Route::Hid | Route::Unavailable => return Err(wda_unavailable(g)),
+            Route::Hid | Route::Unavailable => return Err(unavailable(g)),
         }
         Ok(ictl_l10n::trf!("已结束 {bid}", "Terminated {bid}"))
     }
@@ -86,7 +84,6 @@ impl Daemon {
     pub(crate) async fn open_url(&self, g: &mut Inner, url: &str) -> crate::error::Result<(String, bool)> {
         self.ensure_unlocked(g).await?;
         let (r, app) = match self.route(g) {
-            Route::Wda { client: w, .. } => w.open_url(url).await?,
             Route::Native => {
                 // the app the link is for, launched with it
                 let bid = Box::pin(self.native_app_for_url(g, url)).await?;
@@ -97,7 +94,7 @@ impl Daemon {
                 };
                 (r, app)
             }
-            Route::Hid | Route::Unavailable => return Err(wda_unavailable(g)),
+            Route::Hid | Route::Unavailable => return Err(unavailable(g)),
         };
         let blocked = matches!(r, Launch::Blocked(_));
         let text = match r {

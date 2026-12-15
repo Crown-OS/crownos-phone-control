@@ -370,7 +370,6 @@ fn acts(req: &Request) -> bool {
             Request::UnlockReset
                 | Request::UnlockResetDevice { .. }
                 | Request::SetupStep { .. }
-                | Request::WdaForward { .. }
                 | Request::PinCurrent { .. }
         )
 }

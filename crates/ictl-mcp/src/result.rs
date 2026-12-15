@@ -32,7 +32,6 @@ pub fn wants_alert_check(req: &Request) -> bool {
         | Request::WebEval { .. }
         | Request::Status
         | Request::ScreenStream
-        | Request::MjpegStream
         | Request::Screenshot { .. }
         | Request::ScrollCollect(_)
         | Request::ListElements { .. }
@@ -46,7 +45,6 @@ pub fn wants_alert_check(req: &Request) -> bool {
         | Request::UnlockReset
         | Request::UnlockResetDevice { .. }
         | Request::SetupStep { .. }
-        | Request::WdaForward { .. }
         | Request::PinCurrent { .. }
         | Request::WifiList
         | Request::Wifi { .. }

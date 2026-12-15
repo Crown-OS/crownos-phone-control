@@ -42,7 +42,7 @@ pub(super) trait NativeLaunchOps: super::LeaveOps {
 pub(super) async fn run_native_launch<Ops: NativeLaunchOps>(
     bundle_id: &str,
     mut ops: Ops,
-) -> crate::error::Result<ictl_wda::Launch> {
+) -> crate::error::Result<crate::tools::Launch> {
     let t0 = ops.now();
     super::close_ax_and_leave(LAUNCH_QUIET, &mut ops, async |o| o.launch_foreground().await).await?;
     loop {
@@ -51,12 +51,12 @@ pub(super) async fn run_native_launch<Ops: NativeLaunchOps>(
         let elapsed = ops.now().saturating_duration_since(t0);
         if front.as_deref() == Some(bundle_id) {
             if let Some(alert) = ops.alert().await {
-                return Ok(ictl_wda::Launch::Blocked(alert));
+                return Ok(crate::tools::Launch::Blocked(alert));
             }
-            return Ok(ictl_wda::Launch::Foreground);
+            return Ok(crate::tools::Launch::Foreground);
         }
-        if front.as_deref() == Some(ictl_wda::client::PRIVACY_SHEET) {
-            return Ok(ictl_wda::Launch::Blocked(
+        if front.as_deref() == Some(crate::tools::PRIVACY_SHEET) {
+            return Ok(crate::tools::Launch::Blocked(
                 ictl_l10n::tr!(
                     "第一次打开时的隐私说明页(点「继续」或「接受并继续」后才进入 App)",
                     "the privacy notice shown on first launch (tap Continue or Accept & Continue to get into the app)"
@@ -67,13 +67,13 @@ pub(super) async fn run_native_launch<Ops: NativeLaunchOps>(
         if elapsed >= Duration::from_secs(1)
             && let Some(alert) = ops.alert().await
         {
-            return Ok(ictl_wda::Launch::Blocked(alert));
+            return Ok(crate::tools::Launch::Blocked(alert));
         }
         if elapsed >= LAUNCH_WAIT {
             if let Some(alert) = ops.alert().await {
-                return Ok(ictl_wda::Launch::Blocked(alert));
+                return Ok(crate::tools::Launch::Blocked(alert));
             }
-            return Ok(ictl_wda::Launch::Slow);
+            return Ok(crate::tools::Launch::Slow);
         }
         ops.sleep(LAUNCH_POLL).await;
     }
@@ -124,7 +124,7 @@ impl Daemon {
         g: &mut Inner,
         bundle_id: &str,
         url: Option<&str>,
-    ) -> crate::error::Result<ictl_wda::Launch> {
+    ) -> crate::error::Result<crate::tools::Launch> {
         let device = g.conn.device().cloned().ok_or(ictl_l10n::tr!("手机未连接", "Phone not connected"))?;
         run_native_launch(bundle_id, DaemonNativeLaunchOps { daemon: self, g, device, bundle_id, url }).await
     }

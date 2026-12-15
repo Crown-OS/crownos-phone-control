@@ -4,7 +4,7 @@ layout: home
 hero:
   name: iphone-control
   text: 让 AI agent 操作真实的 iPhone
-  tagline: 在 Linux 或 macOS 上经 USB / Wi-Fi 控制真实 iPhone 与 iPad。单 Rust 二进制，免 Xcode、不越狱，iOS 27+ 免 Apple ID。
+  tagline: 在 Linux 或 macOS 上经 USB / Wi-Fi 控制真实 iPhone 与 iPad。单 Rust 二进制，支持 iOS 27 及以上：不越狱、免 Apple ID，手机上什么都不装。
   image:
     src: /logo.svg
     alt: iphone-control
@@ -22,7 +22,7 @@ hero:
 features:
   - icon: ⚡
     title: iOS 27 原生控制
-    details: 直连系统无障碍、HID 与 CoreDevice，免安装免 Apple ID；iOS 17–26 用自动续签 WDA。
+    details: 直连系统无障碍、HID 与 CoreDevice，免安装免 Apple ID。开发者镜像来自你自己的 Xcode：请确认它的许可协议（EULA）是否允许你的用途。
   - icon: 📶
     title: USB 与 Wi-Fi 控制
     details: USB 授权一次后拔线续连；Linux 守护进程自行发现保活，不要求 usbmuxd 支持网络设备。

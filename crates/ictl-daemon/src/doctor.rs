@@ -177,22 +177,22 @@ impl Daemon {
                     i.product_version
                 ));
                 let major = i.major_version();
-                if major > 0 && major < 17 {
-                    out.push(
-                        ictl_l10n::tr!(
-                            "⚠️  iOS 低于 17  未在此版本测试过",
-                            "⚠️  iOS below 17  not tested on this version"
-                        )
-                        .into(),
-                    );
-                } else if major > 0 && major < 27 {
-                    out.push(
-                        ictl_l10n::tr!(
-                            "⚠️  iOS 低于 27  HID 后备路线(免签名截图/点击)不可用,只能走 WDA",
-                            "⚠️  iOS below 27  no HID fallback (screenshots/taps without signing), WDA only"
-                        )
-                        .into(),
-                    );
+                if major > 0 && major < 27 {
+                    out.push(ictl_l10n::trf!(
+                        "❌ 手机是 iOS {}\n     → 只能控制 iOS 27 及以上，请先更新手机",
+                        "❌ The phone runs iOS {}\n     → only iOS 27 and later can be controlled: update the phone first",
+                        i.product_version
+                    ));
+                    fails += 1;
+                }
+                if g.dev.query_timeouts >= crate::core::REPAIR_AFTER {
+                    out.push(ictl_l10n::trf!(
+                        "❌ 手机不应答开发者服务（连续 {} 次超时）\n     → {}",
+                        "❌ The phone doesn't answer the developer services ({} timeouts in a row)\n     → {}",
+                        g.dev.query_timeouts,
+                        crate::core::repair_pairing_hint()
+                    ));
+                    fails += 1;
                 }
             }
             // 选定的那台没接、别的接着：usbmuxd 没问题，不是重启它能解决的
@@ -244,13 +244,16 @@ impl Daemon {
 
         out.push(ictl_l10n::tr!("== 原生控制", "== Native control").into());
         match Box::pin(self.ax_read(g, crate::tools::AX_WAIT)).await {
-            Ok(_) => out.push(
-                ictl_l10n::tr!(
-                    "✅ 无障碍服务可用（读界面、按名字点击；触摸、按键经 HID）",
-                    "✅ Accessibility service available (reading the screen and tapping by text; touches and keys through HID)"
-                )
-                .into(),
-            ),
+            Ok(_) => {
+                out.push(
+                    ictl_l10n::tr!(
+                        "✅ 无障碍服务可用（读界面、按名字点击；触摸、按键经 HID）",
+                        "✅ Accessibility service available (reading the screen and tapping by text; touches and keys through HID)"
+                    )
+                    .into(),
+                );
+                out.push(format!("⚠️  {}", ictl_device::ddi::xcode_eula_notice()));
+            }
             Err(e) => {
                 out.push(ictl_l10n::trf!(
                     "❌ 读不了界面：{e}\n     → 等守护进程准备好（状态见上）；只能控制 iOS 27 及以上",
@@ -384,15 +387,6 @@ impl Daemon {
                 p.name, p.name, p.name
             ));
         }
-        for (udid, r) in crate::adopt::all(&self.cfg.adopt_dir()) {
-            if r.cleanup_pending {
-                out.push(ictl_l10n::trf!(
-                    "⚠️  {udid} 上的后台 WDA（进程 {}）该结束而没结束：下一个控制这台的实例会结束它",
-                    "⚠️  The background WDA on {udid} (pid {}) was to be ended and wasn't: the next instance to control the device ends it",
-                    r.pid
-                ));
-            }
-        }
         if self.cfg.unlock_disabled().legacy() {
             out.push(
                 ictl_l10n::tr!(
@@ -475,15 +469,14 @@ fn format_removed_env_notices(removed: &[&crate::protocol::env::RemovedVar]) -> 
         .collect()
 }
 
-/// 控制台（`iphone-control viewer`）的画面能不能用 H.264：macOS 上本程序直接调 VideoToolbox 编 WDA 的 JPEG，不用
-/// ffmpeg，但 iOS 27 起的手机自己的 HEVC 视频要在浏览器解不了 HEVC 时转成 H.264，这得有 ffmpeg（[`mac_picture`]）；
-/// 其他系统要有 ffmpeg，Linux 上用显卡编码还要能打开 `/dev/dri/renderD*`（`render` 组）。只看前提，不试编码：
+/// 控制台（`iphone-control viewer`）的画面能不能转成 H.264：画面是手机自己的 HEVC 视频，浏览器解不了 HEVC 时
+/// 要 ffmpeg 转成 H.264（macOS 见 [`mac_picture`]），Linux 上用显卡编码还要能打开 `/dev/dri/renderD*`（`render` 组）。只看前提，不试编码：
 /// 用哪个编码器，`viewer` 启动时会说
 async fn viewer_picture() -> String {
     if crate::config::env(crate::protocol::env::VIEWER_CODEC).is_some_and(|v| v.eq_ignore_ascii_case("mjpeg")) {
         return ictl_l10n::tr!(
-            "✅ 控制台画面按设置用 MJPEG(IPHONE_CONTROL_VIEWER_CODEC=mjpeg)",
-            "✅ Viewer picture uses MJPEG as set (IPHONE_CONTROL_VIEWER_CODEC=mjpeg)"
+            "⚠️  IPHONE_CONTROL_VIEWER_CODEC=mjpeg 关掉了 H.264:只有能解 HEVC 的浏览器有画面",
+            "⚠️  IPHONE_CONTROL_VIEWER_CODEC=mjpeg turns H.264 off: only a browser that decodes HEVC gets a picture"
         )
         .into();
     }
@@ -508,8 +501,8 @@ async fn viewer_picture() -> String {
     }
     let Some(version) = version else {
         return ictl_l10n::trf!(
-            "⚠️  没找到 ffmpeg  控制台画面用 MJPEG,流量约为 H.264 的 15 倍,走外网会卡;iOS 27 起画面判稳也会回退较慢的整屏 PNG 轮询(可选:{})",
-            "⚠️  ffmpeg not found  the viewer's picture uses MJPEG (about 15x H.264 traffic, stutters over the internet) and iOS 27+ visual settling falls back to slower full-screen PNG polling (optional: {})",
+            "⚠️  没找到 ffmpeg  解不了 HEVC 的浏览器没有控制台画面,画面判稳也会回退较慢的整屏 PNG 轮询(可选:{})",
+            "⚠️  ffmpeg not found  a browser that can't decode HEVC gets no picture on the control page, and visual settling falls back to slower full-screen PNG polling (optional: {})",
             if cfg!(target_os = "macos") { "brew install ffmpeg" } else { "sudo apt install ffmpeg" }
         );
     };
@@ -539,20 +532,18 @@ async fn viewer_picture() -> String {
     )
 }
 
-/// [`viewer_picture`] on macOS, given ffmpeg's version if there is one. WDA's picture is H.264 without ffmpeg; the
-/// phone's own HEVC (iOS 27 and later) is shown as it is where the browser decodes HEVC, and transcoded by ffmpeg
+/// [`viewer_picture`] on macOS, given ffmpeg's version if there is one. The
+/// phone's own HEVC is shown as it is where the browser decodes HEVC, and transcoded by ffmpeg
 /// where it doesn't: without ffmpeg such a page gets no picture (the control page's `/video` refuses, 404)
 fn mac_picture(ffmpeg: Option<&str>) -> String {
     match ffmpeg {
         Some(version) => ictl_l10n::trf!(
-            "✅ 控制台画面用 H.264(VideoToolbox,本程序直接调用);浏览器解不了手机的 HEVC 视频(iOS 27 起)时由 ffmpeg {version} 转成 H.264",
-            "✅ The viewer's picture uses H.264 (VideoToolbox, called directly); ffmpeg {version} turns the phone's HEVC video (iOS 27 and later) into H.264 for a browser that can't decode HEVC"
+            "✅ 浏览器解不了手机的 HEVC 视频时,由 ffmpeg {version} 转成 H.264",
+            "✅ ffmpeg {version} turns the phone's HEVC video into H.264 for a browser that can't decode HEVC"
         ),
         None => ictl_l10n::tr!(
-            "✅ 控制台画面用 H.264(VideoToolbox,本程序直接调用,WDA 的画面不需要 ffmpeg)
-   iOS 27 起画面是手机自己的 HEVC 视频:浏览器解不了 HEVC 时要 ffmpeg 转成 H.264,没找到 ffmpeg 就没有画面,画面判稳也会回退整屏 PNG 轮询(可选:brew install ffmpeg)",
-            "✅ The viewer's picture uses H.264 (VideoToolbox, called directly, no ffmpeg needed for WDA's picture)
-   From iOS 27 the picture is the phone's own HEVC video: a browser that can't decode HEVC needs ffmpeg to turn it into H.264 (without it, no picture) and visual settling falls back to PNG polling (optional: brew install ffmpeg)"
+            "⚠️  没找到 ffmpeg  画面是手机自己的 HEVC 视频:浏览器解不了 HEVC 时要 ffmpeg 转成 H.264,没有就没有画面,画面判稳也会回退整屏 PNG 轮询(可选:brew install ffmpeg)",
+            "⚠️  ffmpeg not found  the picture is the phone's own HEVC video: a browser that can't decode HEVC needs ffmpeg to turn it into H.264 (without it, no picture) and visual settling falls back to PNG polling (optional: brew install ffmpeg)"
         )
         .into(),
     }

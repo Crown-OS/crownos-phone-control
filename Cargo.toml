@@ -7,7 +7,6 @@ members = [
     "crates/ictl-fs",
     "crates/ictl-ui",
     "crates/ictl-device",
-    "crates/ictl-wda",
     "crates/ictl-protocol",
     "crates/ictl-tasks",
     "crates/ictl-l10n",
@@ -131,7 +130,6 @@ ictl-ax = { path = "crates/ictl-ax" }
 ictl-fs = { path = "crates/ictl-fs" }
 ictl-ui = { path = "crates/ictl-ui" }
 ictl-device = { path = "crates/ictl-device" }
-ictl-wda = { path = "crates/ictl-wda" }
 ictl-protocol = { path = "crates/ictl-protocol" }
 ictl-tasks = { path = "crates/ictl-tasks" }
 ictl-l10n = { path = "crates/ictl-l10n" }
@@ -144,8 +142,9 @@ ictl-update = { path = "crates/ictl-update" }
 ictl-viewer = { path = "crates/ictl-viewer" }
 
 [patch.crates-io]
-# idevice / jktcp 用我们维护的 fork（Derrors/idevice、Derrors/jktcp），按 v<上游版本>-<N> 打 tag 发版。
-idevice = { git = "https://github.com/Derrors/idevice", tag = "v0.1.68-9" }
+# idevice: the CrownOS fork of Derrors/idevice (v0.1.68-9 plus an honest User-Agent for Apple's TSS server).
+# jktcp: Derrors' fork, tagged v<upstream version>-<N>.
+idevice = { git = "https://github.com/Crown-OS/crownos-idevice", tag = "v0.1.68-9-crownos1" }
 jktcp = { git = "https://github.com/Derrors/jktcp", tag = "v0.1.8-3" }
 
 [profile.release]

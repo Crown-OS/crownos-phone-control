@@ -22,10 +22,10 @@ fn host_registry() -> (Option<crate::instance::Anchor>, PathBuf) {
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// This instance's own data directory (state, tasks, logs, WDA, developer disk images)
+    /// This instance's own data directory (state, tasks, logs, developer disk images)
     pub data_dir: PathBuf,
-    /// What every instance on this host shares (the Apple ID account, passcodes, auto-unlock's disabled records,
-    /// device leases, background-WDA records): the default instance's data directory ([`crate::instance`]). The same
+    /// What every instance on this host shares (passcodes, auto-unlock's disabled records,
+    /// device leases): the default instance's data directory ([`crate::instance`]). The same
     /// as [`Self::data_dir`] for the default instance
     pub root: PathBuf,
     /// The named instance this is, `None` for the default one ([`crate::instance`])
@@ -40,7 +40,7 @@ pub struct Config {
     pub udid: Option<String>,
     /// 自己从 Xcode 提取的 DDI Restore 目录；设了就不下载，也从不删除里面的文件
     pub ddi_dir: Option<PathBuf>,
-    /// WDA 从没连上过时，HID 换算坐标用的屏幕尺寸
+    /// 还没读到过这台设备的屏幕时，HID 换算坐标用的屏幕尺寸
     pub screen_fallback: Option<ScreenSize>,
     /// 0 表示不提醒
     pub offline_alert: Duration,
@@ -265,10 +265,6 @@ impl Config {
     pub fn devices_dir(&self) -> PathBuf {
         self.root.join("devices")
     }
-    /// The background-WDA records (`crate::adopt`), shared and by device
-    pub fn adopt_dir(&self) -> PathBuf {
-        self.root.join("wda-adopt")
-    }
     /// An update is being prepared (docs/dev/multi-instance-plan.md 5.3): no task is opened while it is there
     pub fn update_intent(&self) -> PathBuf {
         self.root.join("update-intent")
@@ -355,11 +351,6 @@ impl Config {
     /// 从 Xcode 提取的开发者镜像（没设 `ICTL_DDI_DIR` 时用；`scripts/extract-ddi-from-xcode.py` 写到这里）
     pub fn ddi_cache(&self) -> PathBuf {
         self.data_dir.join("ddi")
-    }
-    /// The cache of the image a phone takes: `ddi/personalized/` for the classic personalized image (iOS 17–18),
-    /// `ddi/` for the cryptex one
-    pub fn ddi_cache_for(&self, legacy: bool) -> PathBuf {
-        if legacy { self.ddi_cache().join("personalized") } else { self.ddi_cache() }
     }
     /// 旧版本的锁屏密码：只有一份，不知道是哪台设备的。单实例且唯一已知设备通过 USB 连接时归到它名下（见
     /// `crate::core::Daemon::adopt_legacy_passcode`），接着多台时不用，免得把一台的密码输进另一台
@@ -688,7 +679,7 @@ mod tests {
             assert!(data.join(d).is_dir(), "{d}");
         }
         for d in ["account", "wda"] {
-            assert!(!data.join(d).exists(), "nothing for Apple ID or WDA: {d}");
+            assert!(!data.join(d).exists(), "no account or signing directories: {d}");
         }
         cfg.write_passcode("A", "123456").unwrap();
     }

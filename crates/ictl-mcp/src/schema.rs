@@ -209,8 +209,8 @@ pub(crate) fn dev_tools() -> Vec<Tool> {
         t(
             "iphone_uninstall_app",
             ictl_l10n::tr!(
-                "卸载 App,连同它的数据。不会卸载 WebDriverAgent(iphone-control 靠它控制手机)。卸载前先问用户。",
-                "Uninstall an app, together with its data. Refuses to remove WebDriverAgent, which iphone-control needs to control the phone. Ask the user before uninstalling."
+                "卸载 App,连同它的数据。卸载前先问用户。",
+                "Uninstall an app, together with its data. Ask the user before uninstalling."
             ),
             schema(
                 json!({"app": {"type": "string", "description": ictl_l10n::tr!("Bundle ID 或显示名", "bundle ID or display name")}}),
@@ -263,9 +263,9 @@ pub(crate) fn standard_tools() -> Vec<Tool> {
     vec![
         t(
             "iphone_status",
-            ictl_l10n::tr!("查看手机和服务的状态:控制后端(iOS 27+ 原生或 WDA)是否就绪、是否锁屏、能否自动解锁、当前前台 App 的 Bundle ID、\
+            ictl_l10n::tr!("查看手机和服务的状态:原生控制(iOS 27 及以上)是否就绪、是否锁屏、能否自动解锁、当前前台 App 的 Bundle ID、\
 屏幕尺寸(点)、守护进程状态。\n\n何时用:开始操作前确认手机可用;操作报错、怀疑连接异常或手机锁屏时排查。\
-后端未就绪或 WDA 不可用时会说明原因与受影响功能。只读,不改变手机状态。", "Show the state of the phone and the service: whether the control backend (iOS 27+ native or WDA) is ready, whether the phone is locked and can be auto-unlocked, the bundle ID of the foreground app, the screen size (points) and the daemon state.\n\nWhen to use: to check that the phone is usable before starting; to investigate when actions fail or the backend or lock screen seem to be in the way. When not ready or when WDA is unavailable it says why and which features are affected. Read-only, doesn't change the phone.")
+未就绪时会说明原因与受影响功能(手机一直不应答时说明怎样重新配对)。只读,不改变手机状态。", "Show the state of the phone and the service: whether native control (iOS 27 and later) is ready, whether the phone is locked and can be auto-unlocked, the bundle ID of the foreground app, the screen size (points) and the daemon state.\n\nWhen to use: to check that the phone is usable before starting; to investigate when actions fail or the backend or lock screen seem to be in the way. When not ready it says why and which features are affected (and how to pair again when the phone keeps not answering). Read-only, doesn't change the phone.")
                 .into(),
             schema(json!({}), &[]),
             looking(ictl_l10n::tr!("查看状态", "Show status")),
@@ -276,8 +276,8 @@ pub(crate) fn standard_tools() -> Vec<Tool> {
 看不清小图标、小字时,传 x/y/width/height(点,四个要一起给)放大这块区域:从原始高清截图裁剪,小区域再额外放大。\
 返回文字里有放大倍数,图中坐标换算回屏幕点:x + 像素/倍数。\n\n\
 何时用:游戏、地图、图片等没有元素树的界面,或要确认画面效果时。只想知道有哪些按钮、文字,iphone_list_elements 更快更省上下文。\
-操作后要看结果时,优先给操作工具带 then=screenshot。WDA 不可用时改用 CoreDevice 截图(iOS 27 起,说明里注明「HID」)。\
-只读:不改变界面,但配置了锁屏密码时会先解锁。", "Capture the current screen and return a JPEG image plus a line of explanation. The image is scaled to points, so its pixel coordinates can be used directly with iphone_tap and iphone_swipe.\n\nTo read small icons or text, pass x/y/width/height (points, all four together) to zoom into that region: it is cropped from the full-resolution capture, and small regions are enlarged further. The text gives the zoom factor; convert image coordinates back to screen points with x + pixel / factor.\n\nWhen to use: screens without an element tree (games, maps, images), or to check how something looks. To find out which buttons and texts are there, iphone_list_elements is faster and uses less context. To see the result of an action, prefer then=screenshot on the action tool. If WDA is unavailable it uses a CoreDevice screenshot instead (iOS 27+, marked “HID”). Read-only: doesn't change the screen, but unlocks the phone first if a passcode is configured.")
+操作后要看结果时,优先给操作工具带 then=screenshot。无障碍服务还没连上时说明里注明「HID」。\
+只读:不改变界面,但配置了锁屏密码时会先解锁。", "Capture the current screen and return a JPEG image plus a line of explanation. The image is scaled to points, so its pixel coordinates can be used directly with iphone_tap and iphone_swipe.\n\nTo read small icons or text, pass x/y/width/height (points, all four together) to zoom into that region: it is cropped from the full-resolution capture, and small regions are enlarged further. The text gives the zoom factor; convert image coordinates back to screen points with x + pixel / factor.\n\nWhen to use: screens without an element tree (games, maps, images), or to check how something looks. To find out which buttons and texts are there, iphone_list_elements is faster and uses less context. To see the result of an action, prefer then=screenshot on the action tool. Before the accessibility service is connected the text says “HID”. Read-only: doesn't change the screen, but unlocks the phone first if a passcode is configured.")
                 .into(),
             schema(
                 json!({"x": num(ictl_l10n::tr!("区域左上角 x(点)", "left edge x of the region (points)")), "y": num(ictl_l10n::tr!("区域左上角 y(点)", "top edge y of the region (points)")), "width": num(ictl_l10n::tr!("区域宽(点)", "region width (points)")), "height": num(ictl_l10n::tr!("区域高(点)", "region height (points)"))}),
@@ -325,7 +325,7 @@ pub(crate) fn standard_tools() -> Vec<Tool> {
 何时用:目标没有文字(图标、图片)、在游戏或地图里,或 iphone_list_elements 里找不到它时。\
 带文字的按钮、列表项优先用 iphone_tap_element,界面布局变了也点得准。按住用 iphone_long_press,滚动用 iphone_swipe。\n\n\
 行为:单指按下约 0.05 秒后抬起,点一次(count 大于 1 时在同一点连点)。不检查坐标上是什么,点之前先截图确认位置。\
-WDA 不可用时改用 CoreDevice HID(iOS 27 起;结果里注明「经 HID」)。", "Tap a point on the screen (in points, the same as the pixels of a full-screen iphone_screenshot, origin at the top left).\n\nWhen to use: the target has no text (icon, image), is in a game or map, or can't be found with iphone_list_elements. For buttons and list items with text prefer iphone_tap_element, which keeps working when the layout changes. Use iphone_long_press to hold and iphone_swipe to scroll.\n\nBehavior: one finger down for about 0.05 s, then up; a single tap (several at the same point with count above 1). It doesn't check what is at that point, so look at a screenshot first. If WDA is unavailable it uses CoreDevice HID instead (iOS 27+; the result says “via HID”)."),
+触摸经 CoreDevice HID;无障碍服务还没连上时结果里注明「经 HID」。", "Tap a point on the screen (in points, the same as the pixels of a full-screen iphone_screenshot, origin at the top left).\n\nWhen to use: the target has no text (icon, image), is in a game or map, or can't be found with iphone_list_elements. For buttons and list items with text prefer iphone_tap_element, which keeps working when the layout changes. Use iphone_long_press to hold and iphone_swipe to scroll.\n\nBehavior: one finger down for about 0.05 s, then up; a single tap (several at the same point with count above 1). It doesn't check what is at that point, so look at a screenshot first. Touches go through CoreDevice HID; before the accessibility service is connected the result says “via HID”."),
                 ictl_l10n::tr!("已点击 (120,300)", "Tapped (120,300)"),
                 true,
             ),
@@ -397,7 +397,7 @@ WDA 不可用时改用 CoreDevice HID(iOS 27 起;结果里注明「经 HID」)�
 何时用:滚动列表或页面、左右翻页、拖动滑块。向上滑看下面的内容:from_y 大、to_y 小(例如 y 从 700 滑到 300);\
 向左滑看右边的内容:from_x 大、to_x 小。点击用 iphone_tap,原地按住用 iphone_long_press。\n\n\
 行为:seconds 越小滑得越快,快滑会带惯性多滚一段;要精确移动(滑块)把 seconds 调到 1 秒左右。\
-滑完会等列表停止滚动(最多 2.5 秒)再返回,还在滚就在结果里说明。WDA 不可用时改用 CoreDevice HID(iOS 27 起)。", "One finger down at (from_x, from_y), moving to (to_x, to_y) over seconds, then up (coordinates in points).\n\nWhen to use: scroll a list or page, page left or right, drag a slider. To see content further down, swipe up: from_y large, to_y small (e.g. y from 700 to 300); to see content to the right, swipe left: from_x large, to_x small. Use iphone_tap to tap and iphone_long_press to hold in place.\n\nBehavior: the smaller seconds, the faster the swipe; a fast swipe keeps scrolling with momentum. For precise moves (sliders) use about 1 second. It waits until the list stops scrolling (up to 2.5 s) before returning and says so if it is still moving. If WDA is unavailable it uses CoreDevice HID instead (iOS 27+)."),
+滑完会等列表停止滚动(最多 2.5 秒)再返回,还在滚就在结果里说明。触摸经 CoreDevice HID。", "One finger down at (from_x, from_y), moving to (to_x, to_y) over seconds, then up (coordinates in points).\n\nWhen to use: scroll a list or page, page left or right, drag a slider. To see content further down, swipe up: from_y large, to_y small (e.g. y from 700 to 300); to see content to the right, swipe left: from_x large, to_x small. Use iphone_tap to tap and iphone_long_press to hold in place.\n\nBehavior: the smaller seconds, the faster the swipe; a fast swipe keeps scrolling with momentum. For precise moves (sliders) use about 1 second. It waits until the list stops scrolling (up to 2.5 s) before returning and says so if it is still moving. Touches go through CoreDevice HID."),
                 ictl_l10n::tr!("已滑动 (215,700) → (215,300)", "Swiped (215,700) → (215,300)"),
                 true,
             ),
@@ -421,14 +421,14 @@ WDA 不可用时改用 CoreDevice HID(iOS 27 起;结果里注明「经 HID」)�
 何时用:搜索框、表单、聊天框等。要先点中输入框让键盘弹出;屏幕上没有键盘时报错,什么都不输。\
 回车可能会发送消息或提交表单,发送前先向用户确认。\n\n\
 行为:输完会读回输入框核对,少了结尾几个字会自动补上;对不上就报错,也不按回车。\
-iOS 27+ 原生控制经剪贴板粘贴,守护进程自动点「允许粘贴」并在核对后立即还原剪贴板;WDA 设备不可用时回退 HID(iOS 27+):美式英文和符号直接按键,中文等经剪贴板粘贴(需手动点「允许粘贴」,45 秒后还原)。", "Type text into the focused text field (any language, including Chinese) at the cursor by default. replace=true replaces the contents of a readable focused field (empty text empties it), and presses Return only once the field reads back as exactly the text. With submit=true it presses Return at the end.\n\nWhen to use: search boxes, forms, chat fields. Tap the field first so the keyboard comes up; with no keyboard on screen it fails and types nothing. Return may send a message or submit a form, so ask the user before sending.\n\nBehavior: it reads the field back afterwards; dropped trailing characters are typed again. If it still doesn't match, it reports an error and doesn't press Return. Under iOS 27+ native control, text is pasted through the pasteboard while the daemon taps “Allow Paste” and restores the pasteboard immediately after verification; on WDA devices when WDA is unavailable it falls back to HID (iOS 27+): US-keyboard ASCII is typed as keys, other text is pasted (tap “Allow Paste” manually; pasteboard restored after 45 s)."),
+文字经剪贴板粘贴,守护进程自动点「允许粘贴」并在核对后立即还原剪贴板;无障碍服务还没连上时:美式英文和符号直接按键,中文等经剪贴板粘贴(需手动点「允许粘贴」,45 秒后还原)。", "Type text into the focused text field (any language, including Chinese) at the cursor by default. replace=true replaces the contents of a readable focused field (empty text empties it), and presses Return only once the field reads back as exactly the text. With submit=true it presses Return at the end.\n\nWhen to use: search boxes, forms, chat fields. Tap the field first so the keyboard comes up; with no keyboard on screen it fails and types nothing. Return may send a message or submit a form, so ask the user before sending.\n\nBehavior: it reads the field back afterwards; dropped trailing characters are typed again. If it still doesn't match, it reports an error and doesn't press Return. Text is pasted through the pasteboard while the daemon taps “Allow Paste” and restores the pasteboard immediately after verification; before the accessibility service is connected, US-keyboard ASCII is typed as keys and other text is pasted (tap “Allow Paste” manually; pasteboard restored after 45 s)."),
                 ictl_l10n::tr!("已输入 4 个字符,并按了回车", "Typed 4 characters and pressed Return"),
                 true,
             ),
             schema(
                 with_then(json!({
                     "text": {"type": "string", "description": ictl_l10n::tr!("要输入的文字", "the text to type")},
-                    "replace": {"type": "boolean", "default": false, "description": ictl_l10n::tr!("替换当前聚焦输入框的全文,text 为空时清空输入框。仅普通可读输入框(不含密码框);经 WDA 时先清空再输入,失败时原来的文字已删掉;默认在光标处输入", "replace all text in the focused field; with empty text, empty it. Readable fields only (not password fields); through WDA the field is emptied first, so after a failure the old text is gone; defaults to typing at the cursor")},
+                    "replace": {"type": "boolean", "default": false, "description": ictl_l10n::tr!("替换当前聚焦输入框的全文,text 为空时清空输入框。仅普通可读输入框(不含密码框);默认在光标处输入", "replace all text in the focused field; with empty text, empty it. Readable fields only (not password fields); defaults to typing at the cursor")},
                     "submit": {"type": "boolean", "default": false, "description": ictl_l10n::tr!("输完后按回车(搜索、发送、提交)", "press Return afterwards (search, send, submit)")}
                 })),
                 &["text"],
@@ -540,10 +540,9 @@ iOS 27+ 原生控制经剪贴板粘贴,守护进程自动点「允许粘贴」�
             ictl_l10n::tr!("改为控制另一台设备,之后所有工具都作用在它上面,守护进程重启后还记得。device 是 UDID 或设备名(设备名包含这段文字且只有一台也行;已配对或历史已知的离线设备也可按 UDID 预选,上线后自动接管),\
 auto 表示取消选定、改回自动选(正在控制的那台断开才换)。\n\n\
 何时用:接着多台设备、要操作的不是正在控制的那台。先用 iphone_list_devices 看有哪几台。\n\n\
-行为:切换后先用 iphone_status 确认就绪:iOS 27+ 原生控制或接管后台 WDA 仅需几秒,WDA 冷启动约 10~60 秒;\
-若 iOS 17~26 设备从未安装 WDA,需请用户运行 iphone-control setup。\
+行为:切换后先用 iphone_status 确认就绪,通常几秒;只能控制 iOS 27 及以上,新设备没设置过就请用户运行 iphone-control setup。\
 自动解锁按设备分开存密码,新设备没设就不会自动解锁。设了 IPHONE_UDID 时不能切换。\n\n\
-返回:一行结果文字,例如「已切换到 Derrors 的 iPad(iPad11,1 iOS 26.6.1,00008020-…)」。", "Control another device from now on: all tools act on it, and the daemon remembers it across restarts. device is a UDID or device name (part of the name works if only one device matches; a known/paired offline device can also be pre-selected by UDID and will take over once online); auto clears the selection and goes back to automatic (switches only when the controlled device disconnects).\n\nWhen to use: with several devices connected, when the one to operate isn't the one being controlled. Look at them with iphone_list_devices first.\n\nBehavior: check readiness with iphone_status after switching: iOS 27+ native control or re-attaching a running background WDA takes a few seconds, while a cold WDA start takes 10-60 s. If an iOS 17-26 device has never had WDA installed, ask the user to run iphone-control setup. Auto-unlock passcodes are stored per device, so a new device without one isn't auto-unlocked. Not possible while IPHONE_UDID is set.\n\nReturns: one line of result text, e.g. “Switched to Derrors's iPad (iPad11,1 iOS 26.6.1, 00008020-…)”.")
+返回:一行结果文字,例如「已切换到 Derrors 的 iPad(iPad16,3 iOS 27.2,00008020-…)」。", "Control another device from now on: all tools act on it, and the daemon remembers it across restarts. device is a UDID or device name (part of the name works if only one device matches; a known/paired offline device can also be pre-selected by UDID and will take over once online); auto clears the selection and goes back to automatic (switches only when the controlled device disconnects).\n\nWhen to use: with several devices connected, when the one to operate isn't the one being controlled. Look at them with iphone_list_devices first.\n\nBehavior: check readiness with iphone_status after switching, usually a few seconds. Only iOS 27 and later can be controlled; if the device has never been set up, ask the user to run iphone-control setup. Auto-unlock passcodes are stored per device, so a new device without one isn't auto-unlocked. Not possible while IPHONE_UDID is set.\n\nReturns: one line of result text, e.g. “Switched to Derrors's iPad (iPad16,3 iOS 27.2, 00008020-…)”.")
                 .into(),
             schema(
                 json!({"device": {"type": "string", "description": ictl_l10n::tr!("UDID、设备名,或 auto(改回自动选)", "UDID, device name, or auto (back to automatic)")}}),

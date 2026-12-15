@@ -26,11 +26,11 @@ const ALARMS = [{ time: '07:00', note: tr('工作日'), on: true }, { time: '08:
 const SETTINGS = {
   root: { title: tr('设置'), back: null, groups: [[[tr('无线局域网'), tr('已连接'), 'set:none'], [tr('蓝牙'), tr('打开'), 'set:none']], [[tr('通用'), '', 'set:general'], [tr('显示与亮度'), '', 'set:none'], [tr('电池'), '', 'set:none'], [tr('隐私与安全性'), '', 'set:none']]] },
   general: { title: tr('通用'), back: [tr('设置'), 'set:root'], groups: [[[tr('关于本机'), '', 'set:about'], [tr('软件更新'), '', 'set:none']], [[tr('日期与时间'), '', 'set:none'], [tr('键盘'), '', 'set:none']]] },
-  about: { title: tr('关于本机'), back: [tr('通用'), 'set:general'], groups: [[[tr('名称'), 'iPhone', null], [tr('iOS 版本'), '18.1', null], [tr('型号名称'), 'iPhone 15 Pro', null], [tr('容量'), '256 GB', null]]] }
+  about: { title: tr('关于本机'), back: [tr('通用'), 'set:general'], groups: [[[tr('名称'), 'iPhone', null], [tr('iOS 版本'), '27.2', null], [tr('型号名称'), 'iPhone 15 Pro', null], [tr('容量'), '256 GB', null]]] }
 };
 const DEMO_DEVICES = [
-  { udid: '00008130-001A2B3C4D5E001E', name: 'iPhone 15 Pro', model: 'iPhone16,1', model_name: 'iPhone 15 Pro', family: 'iphone', ios: '18.1', kind: 'iphone', w: 393, h: 852 },
-  { udid: '00008112-000C1D2E3F4A5B6C', name: tr('iPad mini（第 6 代）'), model: 'iPad14,1', model_name: tr('iPad mini（第 6 代）'), family: 'ipad', ios: '18.1', kind: 'ipad', w: 1133, h: 744 }  // iPad 默认横屏
+  { udid: '00008130-001A2B3C4D5E001E', name: 'iPhone 15 Pro', model: 'iPhone16,1', model_name: 'iPhone 15 Pro', family: 'iphone', ios: '27.2', kind: 'iphone', w: 393, h: 852 },
+  { udid: '00008112-000C1D2E3F4A5B6C', name: tr('iPad mini（第 6 代）'), model: 'iPad14,1', model_name: tr('iPad mini（第 6 代）'), family: 'ipad', ios: '27.2', kind: 'ipad', w: 1133, h: 744 }  // iPad 默认横屏
 ];
 let demoDev = DEMO_DEVICES[0];
 const DW = () => demoDev.w, DH = () => demoDev.h;

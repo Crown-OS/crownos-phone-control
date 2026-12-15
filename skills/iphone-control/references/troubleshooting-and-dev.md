@@ -1,13 +1,14 @@
-# Troubleshooting, Native vs WDA, and Developer Tools
+# Troubleshooting, Native Control, and Developer Tools
 
-## iOS 27 Native Control vs WDA (iOS 17–26)
+## Native Control (iOS 27 and later)
 
-| Aspect | Native (iOS 27+ default) | WDA (iOS 17–26 or `ICTL_IOS_BACKEND=wda`) |
-| --- | --- | --- |
-| Signing / WDA | Not needed (requires USB pair + Developer Mode + DDI) | Requires signed WDA + UI Automation enabled |
-| Element tree | Coarser rows (often one element per cell); off-screen rows omitted | Finer sub-nodes; off-screen rows may appear but cannot be tapped without scrolling |
-| Incomplete read | `incomplete: true` + `incomplete_reason` (`element_limit`, `timeout`, `depth_limit`, `unreadable`, `overlays_incomplete`) | Snapshot limit note in output text |
-| Text input | Pasteboard + auto *"Allow Paste"* | `/wda/keys` (falls back to HID on iOS 27+ when WDA is down; no HID fallback on iOS 17–26) |
+| Aspect | Behaviour |
+| --- | --- |
+| Setup | Nothing installed on the phone: USB pairing + Developer Mode + the Developer Disk Image from the user's own Xcode |
+| Element tree | Coarser rows (often one element per cell); off-screen rows omitted, scroll first |
+| Incomplete read | `incomplete: true` + `incomplete_reason` (`element_limit`, `timeout`, `depth_limit`, `unreadable`, `overlays_incomplete`) |
+| Text input | Pasteboard + auto *"Allow Paste"* |
+| Phone not answering | `iphone_status` says to pair again: ask the user to run `iphone-control setup` or `idevicepair pair` and tap *Trust* on the phone |
 
 ## Alerts, Lock Screen, and Stuck Screens
 

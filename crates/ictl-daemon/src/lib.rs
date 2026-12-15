@@ -7,22 +7,18 @@
 //! - AI 任务（谁能在任务进行中操作手机）见 [`ictl_tasks`]
 
 mod admission;
-mod adopt;
 mod bg;
 mod claim;
 pub mod config;
 pub mod core;
-pub mod detached;
 pub mod devices;
 mod devtools;
 mod doctor;
 pub mod error;
 pub mod eventlog;
-mod forward;
 mod hidmark;
 pub mod lease;
 pub mod machine;
-mod mjpeg;
 pub mod notify;
 mod registry;
 mod screen;
@@ -34,7 +30,7 @@ mod watch;
 mod watchdog;
 mod web;
 mod wifi;
-/// Wi-Fi control needs iOS 17 or later (the CoreDevice tunnel), for `setup` to ask only then
+/// Wi-Fi control needs iOS 27 or later (only those are controlled), for `setup` to ask only then
 pub use wifi::WIFI_MIN_IOS;
 
 pub use ictl_protocol as protocol;
@@ -412,28 +408,6 @@ async fn serve_conn_with_timeouts(
                     ictl_l10n::scope(lang, daemon.screen_stream(reader, w, ctx.expect_udid, ctx.low_bandwidth)).await;
                     return;
                 }
-                // `wda-bridge`: one connection to WDA's port (`forward`)
-                (Ok((protocol::Request::WdaForward { udid }, _, ctx, lang)), Ok(lease)) => {
-                    drop(lease);
-                    if ctx.task.is_some() {
-                        let r = protocol::Response::error(ictl_l10n::tr!(
-                            "AI 任务不能开 WDA 桥接",
-                            "An AI task can't open a WDA bridge"
-                        ));
-                        let mut line = serde_json::to_string(&r).unwrap_or_default();
-                        line.push('\n');
-                        let _ = tokio::time::timeout(write_timeout, w.write_all(line.as_bytes())).await;
-                        return;
-                    }
-                    ictl_l10n::scope(lang, daemon.wda_forward(reader, w, &udid)).await;
-                    return;
-                }
-                // the same for WDA's MJPEG picture (iOS 17-26)
-                (Ok((protocol::Request::MjpegStream, _, ctx, lang)), Ok(lease)) => {
-                    drop(lease);
-                    ictl_l10n::scope(lang, mjpeg::stream(&daemon, reader, w, ctx.expect_udid)).await;
-                    return;
-                }
                 // also streams; an opened task's connection is its lease, so it isn't held against updates either
                 (
                     Ok((req @ (protocol::Request::TaskOpen { .. } | protocol::Request::TaskEvents { .. }), _, _, lang)),
@@ -583,14 +557,7 @@ async fn task_stream_with_timeout(
         Some(l) => Some(l.await),
         None => None,
     };
-    // the bridges to WDA end before a task is registered: what goes through them is out of its reach
-    let bridges_closed = held.is_none() || daemon.forwards.end_all().await;
     let found = match req {
-        protocol::Request::TaskOpen { .. } if !bridges_closed => Err(ictl_l10n::tr!(
-            "WDA 桥接没有关掉，没有开任务；停掉 wda-bridge 再试",
-            "A WDA bridge didn't close, so no task was opened; stop wda-bridge and try again"
-        )
-        .into()),
         protocol::Request::TaskOpen { .. } if daemon.gate.check_open().is_err() => Err(admission::switching().into()),
         protocol::Request::TaskOpen { .. } if daemon.cfg.update_intent().exists() => Err(ictl_l10n::tr!(
             "正在准备升级，现在不开新任务；升级完再试",
@@ -1076,7 +1043,7 @@ mod tests {
         }
         let golden: GoldenFile =
             serde_json::from_str(include_str!("../../ictl-protocol/testdata/ipc_envelope_golden.json")).unwrap();
-        assert_eq!(golden.client_wire.len(), 22);
+        assert_eq!(golden.client_wire.len(), 20);
         assert_eq!(golden.legacy_and_external_wire.len(), 10);
 
         let mut by_name = std::collections::HashMap::new();

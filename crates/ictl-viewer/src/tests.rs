@@ -33,7 +33,6 @@ fn test_ctx(dir: &Path, socket: &Path) -> Ctx {
         acks: Arc::default(),
         transcoders: Default::default(),
         hevc: Default::default(),
-        mjpeg: Default::default(),
         feeds: Mutex::default(),
         tls: None,
         mcp: None,
@@ -1035,31 +1034,6 @@ fn the_embedded_page_is_assembled() {
     assert!(PAGE.split("<script>").nth(1).is_some_and(|s| s.trim_start().starts_with("'use strict';")));
 }
 
-#[tokio::test]
-async fn mjpeg_relays_a_frame_and_ends_on_disconnect() {
-    let frames = b"HTTP/1.1 200 OK\r\n\r\n--wda\r\nContent-Length: 4\r\n\r\n\xff\xd8\xff\xd9\r\n";
-    let (client, mut browser) = tokio::io::duplex(512);
-    let mut received = Vec::new();
-    let hub = ictl_video::hub::MjpegHub::with_idle(Duration::from_secs(2));
-    let src = hub.subscribe("A", || async { anyhow::Ok(&frames[..]) }).await.unwrap();
-    let (_, count) =
-        tokio::join!(ictl_video::serve_mjpeg(src, client, Duration::from_secs(2)), browser.read_to_end(&mut received),);
-    assert!(count.unwrap() > frames.len());
-    assert!(received.windows(4).any(|frame| frame == b"\xff\xd8\xff\xd9"));
-}
-
-#[tokio::test]
-async fn mjpeg_expires_on_stalled_phone_or_browser() {
-    let idle = Duration::from_millis(25);
-    for capacity in [1, 512] {
-        let (_phone, remote) = tokio::io::duplex(8);
-        let (client, _browser) = tokio::io::duplex(capacity);
-        let hub = ictl_video::hub::MjpegHub::with_idle(idle);
-        let remote = hub.subscribe("A", || async { anyhow::Ok(remote) }).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), ictl_video::serve_mjpeg(remote, client, idle)).await.unwrap();
-    }
-}
-
 #[test]
 fn actions_need_own_origin_and_json() {
     let local = lan::Access::local();
@@ -1326,7 +1300,6 @@ fn the_page_says_its_default_language() {
 #[test]
 fn the_daemon_s_status_becomes_the_page_s() {
     let s = protocol::StatusData {
-        wda_ready: true,
         locked: Some(true),
         possibly_locked: false,
         foreground: Some("com.apple.Preferences".into()),
@@ -1335,16 +1308,15 @@ fn the_daemon_s_status_becomes_the_page_s() {
         native: false,
     };
     let v = status_json(&s, true);
-    assert_eq!(v["wda_ready"], true);
     assert_eq!(v["locked"], true);
     assert_eq!(v["foreground_id"], "com.apple.Preferences");
     assert_eq!((v["width"].as_f64(), v["height"].as_f64()), (Some(440.0), Some(956.0)));
-    assert_eq!(v["route"], "wda");
+    assert_eq!(v["route"], "hid", "not native yet: HID");
     let down = protocol::StatusData::default();
     assert_eq!(status_json(&down, true)["route"], "hid", "iOS 27 and later");
-    assert_eq!(status_json(&down, false)["route"], "none", "older: no HID fallback");
+    assert_eq!(status_json(&down, false)["route"], "none", "no HID session: nothing works");
     let native = protocol::StatusData { native: true, ..Default::default() };
-    assert_eq!(status_json(&native, true)["route"], "native", "iOS 27 driven without WDA");
+    assert_eq!(status_json(&native, true)["route"], "native", "iOS 27 and later");
     assert!(status_json(&down, true)["locked"].is_null());
 }
 
@@ -1560,7 +1532,6 @@ async fn state_events_report_daemon_offline_and_recover_with_full_snapshot() {
                         "ok",
                         Default::default(),
                         Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                            wda_ready: false,
                             locked: Some(false),
                             possibly_locked: false,
                             foreground: Some("com.apple.springboard".into()),
@@ -1724,7 +1695,6 @@ async fn state_events_renders_each_subscribers_language_with_single_daemon_sampl
                         "ok",
                         Default::default(),
                         Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                            wda_ready: true,
                             foreground: Some("com.apple.springboard".into()),
                             ..Default::default()
                         })),
@@ -1921,7 +1891,6 @@ async fn state_events_report_offline_when_daemon_accepts_connections_but_hangs()
                     "ok",
                     Default::default(),
                     Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                        wda_ready: false,
                         locked: Some(false),
                         possibly_locked: false,
                         foreground: Some("com.apple.springboard".into()),
@@ -2166,7 +2135,6 @@ async fn switching_devices_cancels_stale_status_probe_and_never_publishes_old_de
                                 text: "ok".into(),
                                 outcome: None,
                                 data: Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                                    wda_ready: true,
                                     native: true,
                                     foreground: Some("com.example.appA".into()),
                                     ..Default::default()
@@ -2178,7 +2146,6 @@ async fn switching_devices_cancels_stale_status_probe_and_never_publishes_old_de
                                 text: "ok".into(),
                                 outcome: None,
                                 data: Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                                    wda_ready: true,
                                     native: true,
                                     foreground: Some("com.example.appB".into()),
                                     ..Default::default()
@@ -2332,7 +2299,6 @@ async fn same_device_status_recovers_after_stale_cache_expiration() {
                             text: "ok".into(),
                             outcome: None,
                             data: Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                                wda_ready: true,
                                 native: true,
                                 foreground: Some(format!("com.example.app{n}")),
                                 ..Default::default()
@@ -2486,7 +2452,6 @@ async fn http_status_route_never_mixes_two_devices_across_switch() {
                             text: "ok".into(),
                             outcome: None,
                             data: Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                                wda_ready: false,
                                 native: false,
                                 foreground: Some("com.example.appA".into()),
                                 ..Default::default()
@@ -2501,7 +2466,6 @@ async fn http_status_route_never_mixes_two_devices_across_switch() {
                             text: "ok".into(),
                             outcome: None,
                             data: Some(ictl_protocol::Data::Status(ictl_protocol::StatusData {
-                                wda_ready: false,
                                 native: false,
                                 foreground: Some("com.example.appB".into()),
                                 ..Default::default()

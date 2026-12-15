@@ -76,9 +76,6 @@ fn raw_scroll_collect_validates_scope_and_bounds() {
     }
 }
 
-/// The phone's loopback: where a background WDA reached over USB listens
-const LO: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
-
 const LEGACY_STATE_KEYS: [&str; 7] =
     ["screen", "screen_udid", "last_resign", "detached_wda", "detached_wdas", "loopback_wdas", "tunnel_wdas"];
 
@@ -87,37 +84,6 @@ fn assert_no_legacy_state_keys(v: &serde_json::Value, ctx: &str) {
     for key in LEGACY_STATE_KEYS {
         assert!(!obj.contains_key(key), "{ctx}: legacy key `{key}` must not be serialized: {v}");
     }
-}
-
-/// Multi-device upgrade: migrating a legacy multi-device `state.json` puts every device's background WDA into
-/// `wda-adopt/<UDID>.json` with `legacy_pid_only = true` (`Expect::Legacy`); connecting and saving for device A
-/// leaves device B's migrated record intact and writes zero legacy keys back to `state.json`.
-#[tokio::test]
-async fn each_device_keeps_its_background_wda() {
-    const UDID_A: &str = "00008130-00000000000000AA";
-    const UDID_B: &str = "00008020-00000000000000BB";
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("state.json"), include_str!("../../testdata/legacy_state_v0_3_2.json")).unwrap();
-
-    let d = TestDaemon::from_parts(Daemon::new(Config::for_test(dir.path())), dir);
-    // Trigger an unrelated save for device A (as happens when A connects and reports its screen size).
-    {
-        let mut g = d.inner.lock().await;
-        assert!(g.persisted.record_screen(UDID_A, ictl_protocol::ScreenSize { width: 430.0, height: 933.0 }));
-        g.persisted.try_save(&d.cfg.state_file()).unwrap();
-    }
-
-    // Device B's legacy PID must still live in wda-adopt/ with legacy_pid_only = true -> Expect::Legacy.
-    let rec_a = crate::adopt::read(&d.cfg.adopt_dir(), UDID_A).unwrap().expect("A in wda-adopt/");
-    let rec_b = crate::adopt::read(&d.cfg.adopt_dir(), UDID_B).unwrap().expect("B in wda-adopt/");
-    assert_eq!(rec_a.pid, 2001);
-    assert_eq!(rec_b.pid, 2002);
-    assert!(rec_a.loopback && rec_a.legacy_pid_only && rec_a.executable.is_none() && rec_a.started.is_none());
-    assert!(rec_b.loopback && rec_b.legacy_pid_only && rec_b.executable.is_none() && rec_b.started.is_none());
-    assert_eq!(crate::detached::expect_for(&rec_b), crate::detached::Expect::Legacy);
-
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(d.cfg.state_file()).unwrap()).unwrap();
-    assert_no_legacy_state_keys(&saved, "after saving device A");
 }
 
 /// RAII guard for a test [`Daemon`] and its short private `/tmp` directory.
@@ -864,109 +830,6 @@ async fn sleeping_wifi_blocks_actions_and_streams_without_claiming_handoff() {
     assert!(line.contains("phone") && line.contains("other"), "{line}");
 }
 
-#[tokio::test]
-async fn dropping_a_tunnel_keeps_usb_wda_and_mjpeg_route() {
-    let d = test_daemon("usb-drop-tunnel");
-    let mut g = d.inner.lock().await;
-    let usb = Endpoint { udid: "phone".into(), device_id: 4, link: Link::Usb, network_address: None };
-    let usb_dev = Device::from_endpoint(&usb);
-    let transport = DeviceTransport::new(usb_dev.usb_provider().unwrap(), ictl_wda::runner::WDA_PORT);
-
-    g.conn.set_device_for_test(Some(usb_dev));
-    g.session.wda = Some(WdaClient::new(transport.clone()));
-    d.mjpeg_route.send_replace(Some(crate::mjpeg::PublishedRoute {
-        udid: "phone".into(),
-        transport: transport.clone(),
-        usb_mux_generation: Some(0),
-    }));
-    d.drop_tunnel(&mut g).await;
-    assert!(g.session.wda.is_some(), "USB WDA does not depend on the CoreDevice tunnel");
-    assert!(d.mjpeg_route.borrow().is_some());
-}
-
-#[tokio::test]
-async fn ensure_tunnel_reuses_live_tunnel_and_drops_closed_tunnel() {
-    let d = test_daemon("ensure-tunnel-closed");
-    let absent_mux = d.path().join("absent-usbmuxd.sock");
-    let ep = Endpoint { udid: "phone".into(), device_id: 9, link: Link::Usb, network_address: None };
-    let device =
-        Device::from_endpoint_at(&ep, ictl_device::UsbmuxdAddr::UnixSocket(absent_mux.to_string_lossy().into_owned()));
-
-    // 1. Live tunnel is reused directly without calling `device.open_tunnel()` or disturbing WDA.
-    let (live_tunnel, peer) = Tunnel::for_test_duplex();
-    let expected_addr = live_tunnel.server_address();
-    let tunnel_wda = DeviceTransport::for_test_tunnel(expected_addr, ictl_wda::runner::WDA_PORT);
-    let mut g = d.inner.lock().await;
-    g.conn.set_device_for_test(Some(device.clone()));
-    g.conn.state = DeviceState::Ready;
-    g.session.tunnel = Some(live_tunnel);
-    g.session.wda = Some(WdaClient::new(tunnel_wda.clone()));
-    d.mjpeg_route.send_replace(Some(crate::mjpeg::PublishedRoute {
-        udid: "phone".into(),
-        transport: tunnel_wda.clone(),
-        usb_mux_generation: None,
-    }));
-
-    let reused = tokio::time::timeout(Duration::from_secs(2), d.ensure_tunnel(&mut g, &device))
-        .await
-        .expect("ensure_tunnel must return promptly for a live tunnel")
-        .expect("live tunnel must be reused without dialing usbmuxd");
-    assert_eq!(reused.server_address(), expected_addr);
-    assert!(g.session.wda.is_some());
-    assert!(d.mjpeg_route.borrow().is_some());
-    assert_eq!(g.conn.state, DeviceState::Ready);
-
-    // 2. Once the peer drops and the jktcp driver exits, `ensure_tunnel` must drop the dead tunnel
-    //    (tearing down tunnel-riding WDA + waking supervision) and attempt to open a replacement.
-    let connector = g.session.tunnel.as_ref().unwrap().connector();
-    drop(peer);
-    let _ = tokio::time::timeout(Duration::from_secs(2), connector.connect(1))
-        .await
-        .expect("driver exit must fail connect promptly")
-        .unwrap_err();
-
-    let woken = d.wake.notified();
-    let reopen = tokio::time::timeout(Duration::from_secs(3), d.ensure_tunnel(&mut g, &device))
-        .await
-        .expect("ensure_tunnel must not hang when dropping a closed tunnel");
-    assert!(reopen.is_err(), "closed tunnel must be evicted and reopened (failing against absent usbmuxd)");
-    assert!(g.session.tunnel.is_none(), "dead tunnel must not remain cached after reopen fails");
-    assert!(g.session.wda.is_none(), "tunnel-riding WDA must be cleared when closed tunnel is dropped");
-    assert!(d.mjpeg_route.borrow().is_none(), "mjpeg route riding closed tunnel must be cleared");
-    assert_eq!(g.conn.state, DeviceState::Preparing { last_error: None });
-    tokio::time::timeout(Duration::from_secs(1), woken)
-        .await
-        .expect("supervision must be woken after dropping tunnel-riding WDA");
-
-    // 3. When WDA is NOT riding the tunnel (USB), dropping a closed tunnel preserves WDA and Ready state.
-    let (dead_tunnel2, peer2) = Tunnel::for_test_duplex();
-    let connector2 = dead_tunnel2.connector();
-    drop(peer2);
-    let _ = tokio::time::timeout(Duration::from_secs(2), connector2.connect(1))
-        .await
-        .expect("driver exit must fail connect promptly")
-        .unwrap_err();
-    let usb_wda = DeviceTransport::new(device.usb_provider().unwrap(), ictl_wda::runner::WDA_PORT);
-    assert!(!usb_wda.rides_tunnel());
-    g.session.tunnel = Some(dead_tunnel2);
-    g.session.wda = Some(WdaClient::new(usb_wda.clone()));
-    g.conn.state = DeviceState::Ready;
-    d.mjpeg_route.send_replace(Some(crate::mjpeg::PublishedRoute {
-        udid: "phone".into(),
-        transport: usb_wda,
-        usb_mux_generation: None,
-    }));
-
-    let reopen2 = tokio::time::timeout(Duration::from_secs(3), d.ensure_tunnel(&mut g, &device))
-        .await
-        .expect("ensure_tunnel must finish promptly for USB WDA case");
-    assert!(reopen2.is_err(), "closed tunnel must still be dropped and reopened");
-    assert!(g.session.tunnel.is_none());
-    assert!(g.session.wda.is_some(), "USB WDA does not ride the tunnel and must survive");
-    assert!(d.mjpeg_route.borrow().is_some());
-    assert_eq!(g.conn.state, DeviceState::Ready);
-}
-
 #[test]
 fn persisted_wifi_helpers_are_case_insensitive() {
     let mut p = Persisted::default();
@@ -1070,100 +933,6 @@ async fn observe_rotation_without_display_sample_invalidates_stale_view_and_touc
     assert!(err_start.to_string().contains("画面"), "stale view id must be rejected on start: {err_start}");
 }
 
-#[tokio::test]
-async fn session_caches_and_hid_state_reset_cleanly_while_preserving_recovery_ledger() {
-    let d = test_daemon("session-caches-hid-reset");
-    let mut g = d.inner.lock().await;
-    let now = Instant::now();
-
-    // Populate every SessionCaches field
-    g.cache.elements = Some((now, ictl_ui::Tree::default()));
-    g.cache.screenshot = Some(CachedShot {
-        at: now,
-        img: Arc::new(ictl_imaging::solid_decoded_for_test(1, 1, [0, 0, 0, 0])),
-        thumb: vec![1, 2, 3],
-        png_len: 10,
-        via: "CoreDevice",
-    });
-    g.cache.swiped_tree = Some(Swiped::now(ictl_ui::Tree::default(), true));
-    g.cache.swiped_snap = Some(Swiped::now(
-        ictl_device::ax::AxScreen {
-            app: Vec::new(),
-            app_complete: true,
-            app_cutoff: None,
-            overlays: Vec::new(),
-            overlays_complete: true,
-            overlays_cutoff: None,
-            app_pid: 1,
-            springboard_front: false,
-            at: now,
-        },
-        true,
-    ));
-    g.cache.sparse_pid = Some((now, 42));
-    g.cache.unlocked_at = Some(now);
-    g.cache.seen.saw_thumb(vec![9, 9]);
-    g.cache.before_action = Some(g.cache.seen.clone());
-    g.cache.repeats.start(&Request::Status);
-    g.cache.acted_at = Some(now);
-
-    // Populate HidState ephemeral fields
-    g.session.hid.used = Some(now);
-    g.session.hid.closed_at = Some(now);
-    g.session.hid.touch_rotation = Some(Rotation::Portrait);
-    g.session.hid.touch_device_id = Some(9);
-
-    // Populate cross-session recovery ledger (must survive close_hid, drop_session, and forget_device)
-    g.session.hid_orphans.insert("PHONE-A".into(), 1);
-    g.session.hid_lost_here.insert("PHONE-A".into());
-    g.session.lost_contact = Some(("PHONE-A".into(), (12, 34)));
-
-    // Populate device-scoped PerDevice fields (must survive drop_session, cleared on forget_device)
-    g.dev.last_lock = Some(now);
-    g.dev.bundles.insert(42, "com.example.app".into());
-    d.observe_rotation(&mut g, Rotation::TopToRight, RotationSource::SpringBoard).await;
-
-    // 1. close_hid clears active HID/touch fields without wiping SessionCaches, closed_at, or recovery ledger
-    close_hid(&mut g).await;
-    assert!(g.session.hid.touch_rotation.is_none());
-    assert!(g.session.hid.touch_device_id.is_none());
-    assert!(g.session.hid.used.is_none());
-    assert!(g.session.hid.closed_at.is_some());
-    assert!(g.cache.unlocked_at.is_some() && g.cache.sparse_pid.is_some() && g.cache.seen.thumb.is_some());
-    assert!(g.session.hid_orphans.contains_key("PHONE-A") && g.session.lost_contact.is_some());
-
-    // 2. drop_session resets every SessionCaches field + HidState::closed_at while keeping recovery ledger & PerDevice
-    g.session.hid.used = Some(now);
-    g.session.hid.touch_rotation = Some(Rotation::Portrait);
-    g.session.hid.touch_device_id = Some(9);
-    d.drop_session(&mut g).await;
-    assert!(g.cache.elements.is_none());
-    assert!(g.cache.screenshot.is_none());
-    assert!(g.cache.swiped_tree.is_none());
-    assert!(g.cache.swiped_snap.is_none());
-    assert!(g.cache.sparse_pid.is_none());
-    assert!(g.cache.unlocked_at.is_none());
-    assert!(g.cache.seen.tree.is_none() && g.cache.seen.thumb.is_none());
-    assert!(g.cache.before_action.is_none());
-    assert_eq!(g.cache.repeats, Default::default());
-    assert!(g.cache.acted_at.is_none());
-    assert!(g.session.hid.used.is_none() && g.session.hid.closed_at.is_none());
-    assert!(g.session.hid.touch_rotation.is_none() && g.session.hid.touch_device_id.is_none());
-    assert!(g.session.hid_orphans.contains_key("PHONE-A") && g.session.hid_lost_here.contains("PHONE-A"));
-    assert_eq!(g.session.lost_contact, Some(("PHONE-A".into(), (12, 34))));
-    assert!(g.dev.last_lock.is_some());
-    assert_eq!(g.dev.bundles.get(42).map(String::as_str), Some("com.example.app"));
-    assert_eq!(g.dev.last_rotation().map(|(_, r)| r), Some(Rotation::TopToRight));
-
-    // 3. forget_device clears device-scoped PerDevice state while STILL preserving cross-session recovery ledger
-    d.forget_device(&mut g).await;
-    assert!(g.dev.last_lock.is_none());
-    assert!(g.dev.bundles.get(42).is_none());
-    assert!(g.dev.last_rotation().is_none());
-    assert!(g.session.hid_orphans.contains_key("PHONE-A") && g.session.hid_lost_here.contains("PHONE-A"));
-    assert_eq!(g.session.lost_contact, Some(("PHONE-A".into(), (12, 34))));
-}
-
 /// 批量执行要求的设备不是正在控制的那台（例如拔线后改控了另一台）：不执行
 #[tokio::test]
 async fn request_for_another_device_is_refused() {
@@ -1174,11 +943,12 @@ async fn request_for_another_device_is_refused() {
 }
 
 #[test]
-fn wda_down_when_no_device_does_not_promise_recovery() {
-    ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || {
-        assert!(wda_down(&DeviceState::Ready, None).starts_with("WDA 不可用(刚掉线)"));
-        let m = wda_down(&DeviceState::Absent, None);
-        assert!(m.contains("手机未连接") && !m.contains("1~2 分钟") && !m.contains("可照常用"), "{m}");
+fn not_ready_says_what_is_wrong() {
+    ictl_l10n::with_lang(ictl_l10n::Lang::En, || {
+        assert!(not_ready(&DeviceState::Ready, None).starts_with("The phone isn't ready yet"));
+        assert!(not_ready(&DeviceState::Absent, None).contains("isn't connected"));
+        let old = ictl_device::DeviceInfo { product_version: "26.4".into(), ..Default::default() };
+        assert!(not_ready(&DeviceState::Ready, Some(&old)).contains("iOS 27"));
     });
 }
 
@@ -1289,63 +1059,6 @@ const PRE_E1A_STATE_JSON: &str = r#"{
   }
 }"#;
 
-/// Clean default `state.json` output after D26 stopped writing legacy keys (`screen`, `screen_udid`, `last_resign`).
-const CLEAN_DEFAULT_STATE_JSON: &str = r#"{
-  "team_id": null,
-  "wda_bundle": null,
-  "profile_expires": null,
-  "selected_udid": null
-}"#;
-
-/// Pre-E1-a `state.json` upgrades cleanly: all state (including `last_udid` and both background WDAs) is preserved
-/// via eager migration, and saving afterwards emits zero legacy keys (both populated and default).
-#[test]
-fn state_json_format_is_unchanged_for_upgrade_and_downgrade() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let old_path = dir.join("state-old.json");
-    let new_path = dir.join("state-new.json");
-    let empty_path = dir.join("state-empty.json");
-    let adopt_dir = dir.join("wda-adopt");
-    std::fs::write(&old_path, PRE_E1A_STATE_JSON).unwrap();
-
-    // Upgrade: load genuine pre-E1-a state.json and run eager detached WDA migration.
-    let mut loaded = Persisted::load(&old_path);
-    assert_eq!(loaded.team_id.as_deref(), Some("TEAM123456"));
-    assert_eq!(loaded.wda_bundle.as_deref(), Some("com.example.WebDriverAgentRunner.xctrunner"));
-    assert_eq!(loaded.profile_expires, Some(1_800_000_000));
-    assert_eq!(loaded.last_udid.as_deref(), Some("PHONE-UDID-1"));
-    assert_eq!(loaded.screens.len(), 2);
-    assert_eq!(loaded.resign_result, Some(ResignRecord { at: 1_796_551_200, error: None }));
-    assert_eq!(loaded.selected_udid.as_deref(), Some("PHONE-UDID-1"));
-    assert!(loaded.wifi_enabled("phone-udid-1") && loaded.wifi_enabled("PAD-UDID-2"));
-    assert!(loaded.wifi_is_blocked("blocked-udid"));
-    assert_eq!(loaded.ways_for(Some("PHONE-UDID-1")), ButtonWays { home_via_xctest: true, lock_via_wda: true });
-
-    let migrated = loaded.migrate_legacy_detached_wdas(&adopt_dir, "default", true);
-    assert_eq!(migrated.migrated, 2);
-    let phone_rec = crate::adopt::read(&adopt_dir, "PHONE-UDID-1").unwrap().unwrap();
-    assert_eq!((phone_rec.pid, phone_rec.address(), phone_rec.legacy_pid_only), (1234, Some(LO), true));
-    let pad_rec = crate::adopt::read(&adopt_dir, "PAD-UDID-2").unwrap().unwrap();
-    assert_eq!(
-        (pad_rec.pid, pad_rec.address(), pad_rec.legacy_pid_only),
-        (4321, Some("fd00::2".parse().unwrap()), true)
-    );
-
-    // Populated save emits clean schema with zero legacy keys.
-    loaded.try_save(&new_path).unwrap();
-    let resaved: serde_json::Value = serde_json::from_slice(&std::fs::read(&new_path).unwrap()).unwrap();
-    assert_no_legacy_state_keys(&resaved, "populated save after migration");
-    assert_eq!(resaved["last_udid"], "PHONE-UDID-1");
-
-    // Empty/default save omits every legacy key as well.
-    Persisted::default().try_save(&empty_path).unwrap();
-    let saved_empty = std::fs::read_to_string(&empty_path).unwrap();
-    assert_eq!(saved_empty, CLEAN_DEFAULT_STATE_JSON);
-    let reloaded_empty = Persisted::load(&empty_path);
-    assert!(reloaded_empty.team_id.is_none() && reloaded_empty.wifi_blocked.is_empty());
-}
-
 /// E1-a + D26: both initial (`Daemon::new`) and live (`publish`) snapshots keep the `"persisted"` wire key
 /// populated with only the active externally read fields, omitting internal bookkeeping and unset legacy keys.
 #[tokio::test]
@@ -1355,13 +1068,10 @@ async fn daemon_snapshot_omits_internal_persisted_fields_from_wire() {
     let d = TestDaemon::from_parts(Daemon::new(Config::for_test(dir.path())), dir);
 
     let expected_wire_persisted = serde_json::json!({
-        "wda_bundle": "com.example.WebDriverAgentRunner.xctrunner",
-        "profile_expires": 1_800_000_000u64,
         "screens": {
             "PAD-UDID-2": { "width": 768.0, "height": 1024.0 },
             "PHONE-UDID-1": { "width": 430.0, "height": 932.0 },
         },
-        "resign_result": { "at": 1_796_551_200u64 },
         "wifi_udids": ["PAD-UDID-2", "PHONE-UDID-1"],
     });
 
@@ -1399,17 +1109,6 @@ fn gesture_seconds_are_bounded() {
     assert!(check_request(&swipe(-1.0)).is_err());
     assert!(check_request(&swipe(f64::NAN)).is_err());
     assert!(check_request(&Request::LongPress { x: 0.0, y: 0.0, seconds: 10.0 }).is_ok());
-}
-
-#[test]
-fn corrupt_state_file_loads_as_default() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let p = dir.join("state.json");
-    std::fs::write(&p, b"{not json").unwrap();
-    assert!(Persisted::load(&p).wda_bundle.is_none());
-    assert!(!p.exists(), "corrupt file should have been moved aside to .corrupt");
-    assert_eq!(std::fs::read(dir.join("state.json.corrupt")).unwrap(), b"{not json");
 }
 
 #[test]
@@ -1754,97 +1453,6 @@ async fn client_cancel_during_uninstall_resolution_returns_not_sent_without_subm
         .await;
 }
 
-/// Upgrades all four real historical `state.json` fixtures (`v0.1.3`, `v0.2.4`, `v0.3.2`, `v0.3.8`):
-/// screen sizes, resign results, `last_udid`, Wi-Fi/button settings, and background WDA records are preserved
-/// losslessly (`wda-adopt/` with `legacy_pid_only = true` and `tunnel_wdas > loopback_wdas > None` priority),
-/// and re-saving `state.json` emits zero legacy keys.
-#[tokio::test]
-async fn legacy_state_fixtures_upgrade_migrate_and_save_clean() {
-    const UDID_A: &str = "00008130-00000000000000AA";
-    const UDID_B: &str = "00008020-00000000000000BB";
-    const SCREEN_A: ictl_protocol::ScreenSize = ictl_protocol::ScreenSize { width: 430.0, height: 932.0 };
-    const SCREEN_B: ictl_protocol::ScreenSize = ictl_protocol::ScreenSize { width: 768.0, height: 1024.0 };
-    const FIXTURES: [(&str, &str); 4] = [
-        ("v0_1_3", include_str!("../../testdata/legacy_state_v0_1_3.json")),
-        ("v0_2_4", include_str!("../../testdata/legacy_state_v0_2_4.json")),
-        ("v0_3_2", include_str!("../../testdata/legacy_state_v0_3_2.json")),
-        ("v0_3_8", include_str!("../../testdata/legacy_state_v0_3_8.json")),
-    ];
-
-    for (tag, raw) in FIXTURES {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("state.json"), raw).unwrap();
-
-        let d = TestDaemon::from_parts(Daemon::new(Config::for_test(dir.path())), dir);
-        let adopt_dir = d.cfg.adopt_dir();
-        {
-            let g = d.inner.lock().await;
-            let p = &g.persisted;
-            assert_eq!(p.team_id.as_deref(), Some("TEAM0000AA"), "{tag}");
-            assert_eq!(p.wda_bundle.as_deref(), Some("com.example.WebDriverAgentRunner.xctrunner"), "{tag}");
-            assert_eq!(p.profile_expires, Some(1_800_000_000), "{tag}");
-            assert_eq!(p.screen_for(Some(UDID_A)), Some(SCREEN_A), "{tag}: screen A");
-
-            match tag {
-                "v0_1_3" => {
-                    assert_eq!(p.selected_udid, None);
-                    assert_eq!(p.last_udid.as_deref(), Some(UDID_A));
-                    assert_eq!(p.screens.get(UDID_A), Some(&SCREEN_A));
-                    assert_eq!(p.screen_for(Some(UDID_B)), None);
-                    assert_eq!(p.resign_result, Some(ResignRecord { at: 1_796_551_200, error: None }));
-                    assert!(crate::adopt::all(&adopt_dir).is_empty());
-                }
-                "v0_2_4" => {
-                    assert_eq!(p.selected_udid.as_deref(), Some(UDID_A));
-                    assert_eq!(p.last_udid.as_deref(), Some(UDID_A));
-                    assert_eq!(
-                        p.resign_result,
-                        Some(ResignRecord { at: 1_796_551_200, error: Some("signing timeout".into()) })
-                    );
-                    let rec_a = crate::adopt::read(&adopt_dir, UDID_A).unwrap().expect("v0.2.4 A migrated");
-                    assert_eq!(rec_a.pid, 1024);
-                    assert!(!rec_a.loopback && rec_a.tunnel_address.is_none());
-                    assert!(rec_a.executable.is_none() && rec_a.started.is_none() && rec_a.legacy_pid_only);
-                    assert_eq!(crate::detached::expect_for(&rec_a), crate::detached::Expect::Legacy);
-                }
-                "v0_3_2" => {
-                    assert_eq!(p.screen_for(Some(UDID_B)), Some(SCREEN_B));
-                    assert_eq!(p.last_udid.as_deref(), Some(UDID_B));
-                    assert_eq!(p.resign_result, Some(ResignRecord { at: 1_796_551_200, error: None }));
-                    let rec_a = crate::adopt::read(&adopt_dir, UDID_A).unwrap().expect("v0.3.2 A migrated");
-                    let rec_b = crate::adopt::read(&adopt_dir, UDID_B).unwrap().expect("v0.3.2 B migrated");
-                    assert_eq!((rec_a.pid, rec_a.address(), rec_a.legacy_pid_only), (2001, Some(LO), true));
-                    assert_eq!((rec_b.pid, rec_b.address(), rec_b.legacy_pid_only), (2002, Some(LO), true));
-                    assert_eq!(crate::detached::expect_for(&rec_a), crate::detached::Expect::Legacy);
-                    assert_eq!(crate::detached::expect_for(&rec_b), crate::detached::Expect::Legacy);
-                }
-                "v0_3_8" => {
-                    assert_eq!(p.screen_for(Some(UDID_B)), Some(SCREEN_B));
-                    assert_eq!(p.last_udid.as_deref(), Some(UDID_B));
-                    assert_eq!(p.resign_result, Some(ResignRecord { at: 1_796_551_200, error: None }));
-                    assert!(p.wifi_enabled(UDID_A) && p.wifi_enabled(UDID_B));
-                    assert!(!p.wifi_is_blocked(UDID_A) && p.wifi_is_blocked(UDID_B));
-                    assert_eq!(p.ways_for(Some(UDID_A)), ButtonWays { home_via_xctest: true, lock_via_wda: false });
-                    let rec_a = crate::adopt::read(&adopt_dir, UDID_A).unwrap().expect("v0.3.8 A migrated");
-                    let rec_b = crate::adopt::read(&adopt_dir, UDID_B).unwrap().expect("v0.3.8 B migrated");
-                    assert_eq!((rec_a.pid, rec_a.address(), rec_a.legacy_pid_only), (3001, Some(LO), true));
-                    assert_eq!(
-                        (rec_b.pid, rec_b.loopback, rec_b.tunnel_address, rec_b.legacy_pid_only),
-                        (3002, false, Some("fd35:a1::1".parse().unwrap()), true)
-                    );
-                    assert_eq!(crate::detached::expect_for(&rec_b), crate::detached::Expect::Legacy);
-                }
-                _ => unreachable!(),
-            }
-
-            // Re-saving after upgrade must emit zero legacy keys.
-            p.try_save(&d.cfg.state_file()).unwrap();
-            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(d.cfg.state_file()).unwrap()).unwrap();
-            assert_no_legacy_state_keys(&saved, &format!("{tag} resaved state.json"));
-        }
-    }
-}
-
 /// End-to-end chain: legacy `v0.1.3` `screen_udid` (with `selected_udid: null`) migrates to `last_udid`, and
 /// `Daemon::round_target_at` in automatic mode resumes that device instead of picking index 0 from `connected`.
 #[tokio::test]
@@ -1894,214 +1502,6 @@ async fn legacy_screen_udid_migrates_to_last_udid_and_resumes_automatic_claim() 
     drop(g);
 }
 
-/// Full failure-retention chain:
-/// 1) When eager migration fails, failed entries stay in memory and `save` writes each back ONLY under the single
-///    legacy key it originated from (exact original shape, never duplicated across multiple legacy keys).
-/// 2) When all entries fail at startup, the daemon does not touch `state.json` on disk until an explicit save.
-/// 3) On restart after the write failure is resolved, migration succeeds with original bindings preserved and the
-///    subsequent save writes zero legacy keys.
-#[tokio::test]
-async fn eager_migration_failure_retains_original_legacy_key_across_save_and_retries_on_restart() {
-    use std::os::unix::fs::PermissionsExt;
-
-    const UDID_A: &str = "00008130-00000000000000AA";
-    const UDID_B: &str = "00008020-00000000000000BB";
-
-    // Case 1: v0.3.8 total failure -> save writes A only to loopback_wdas and B only to tunnel_wdas -> restart succeeds.
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        let raw = include_str!("../../testdata/legacy_state_v0_3_8.json");
-        std::fs::write(dir.join("state.json"), raw).unwrap();
-        // Block `wda-adopt` with a plain file so every migration write fails.
-        std::fs::write(dir.join("wda-adopt"), b"not a directory").unwrap();
-
-        let d1 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-        // All entries failed -> startup must NOT have touched state.json on disk.
-        assert_eq!(std::fs::read_to_string(dir.join("state.json")).unwrap(), raw);
-
-        // An unrelated save during runtime must preserve the failed entries under their single original keys.
-        {
-            let mut g = d1.inner.lock().await;
-            g.persisted.record_screen(UDID_A, ictl_protocol::ScreenSize { width: 431.0, height: 932.0 });
-            g.persisted.try_save(&d1.cfg.state_file()).unwrap();
-        }
-        let mid: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
-        // Never duplicate across detached_wda / detached_wdas or emit screen/screen_udid/last_resign.
-        for absent in ["screen", "screen_udid", "last_resign", "detached_wda", "detached_wdas"] {
-            assert!(mid.get(absent).is_none(), "key `{absent}` must not appear on failure save: {mid}");
-        }
-        assert_eq!(mid["loopback_wdas"], serde_json::json!({ UDID_A: 3001 }));
-        assert_eq!(mid["tunnel_wdas"], serde_json::json!({ UDID_B: [3002, "fd35:a1::1"] }));
-        drop(d1);
-
-        // Remove blocker and restart -> migration retries, succeeds, and cleans state.json immediately.
-        std::fs::remove_file(dir.join("wda-adopt")).unwrap();
-        let d2 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-        let rec_a = crate::adopt::read(&d2.cfg.adopt_dir(), UDID_A).unwrap().expect("A retried");
-        let rec_b = crate::adopt::read(&d2.cfg.adopt_dir(), UDID_B).unwrap().expect("B retried");
-        assert_eq!((rec_a.pid, rec_a.address(), rec_a.legacy_pid_only), (3001, Some(LO), true));
-        assert_eq!(
-            (rec_b.pid, rec_b.loopback, rec_b.tunnel_address, rec_b.legacy_pid_only),
-            (3002, false, Some("fd35:a1::1".parse().unwrap()), true)
-        );
-        let after_restart: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
-        assert_no_legacy_state_keys(&after_restart, "after retry succeeded");
-        // Another save stays completely clean.
-        d2.inner.lock().await.persisted.try_save(&d2.cfg.state_file()).unwrap();
-        let after_save: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
-        assert_no_legacy_state_keys(&after_save, "subsequent save after retry");
-    }
-
-    // Case 2: v0.2.4 singular detached_wda failure -> save keeps only `detached_wda` -> restart succeeds.
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        std::fs::write(dir.join("state.json"), include_str!("../../testdata/legacy_state_v0_2_4.json")).unwrap();
-        std::fs::write(dir.join("wda-adopt"), b"not a directory").unwrap();
-
-        let d1 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-        d1.inner.lock().await.persisted.try_save(&d1.cfg.state_file()).unwrap();
-        let mid: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
-        assert_eq!(mid["detached_wda"], serde_json::json!({ "udid": UDID_A, "pid": 1024 }));
-        for absent in ["detached_wdas", "loopback_wdas", "tunnel_wdas", "screen", "screen_udid", "last_resign"] {
-            assert!(mid.get(absent).is_none(), "singular detached_wda failure must not emit `{absent}`: {mid}");
-        }
-        drop(d1);
-
-        std::fs::remove_file(dir.join("wda-adopt")).unwrap();
-        let d2 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-        let rec_a = crate::adopt::read(&d2.cfg.adopt_dir(), UDID_A).unwrap().expect("v0.2.4 retried");
-        assert_eq!((rec_a.pid, rec_a.address(), rec_a.legacy_pid_only), (1024, None, true));
-        let after: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
-        assert_no_legacy_state_keys(&after, "v0.2.4 clean after retry");
-    }
-
-    // Case 3: partial drain (A already exists in wda-adopt/ so it is skipped; read-only wda-adopt/ makes B fail)
-    // -> immediate save drops A's legacy key and retains only B's `tunnel_wdas` entry -> chmod back & restart clears B.
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        std::fs::write(dir.join("state.json"), include_str!("../../testdata/legacy_state_v0_3_8.json")).unwrap();
-        let adopt_dir = dir.join("wda-adopt");
-        crate::adopt::write(
-            &adopt_dir,
-            UDID_A,
-            crate::adopt::Record {
-                pid: 9001,
-                bundle: "com.example.WebDriverAgentRunner.xctrunner".into(),
-                team: Some("TEAM0000AA".into()),
-                executable: Some("/app/WebDriverAgentRunner-Runner".into()),
-                started: Some("786000000.5".into()),
-                loopback: true,
-                tunnel_address: None,
-                owner_id: "inst-other".into(),
-                generation: 0,
-                cleanup_pending: false,
-                legacy_pid_only: false,
-            },
-        )
-        .unwrap();
-        std::fs::set_permissions(&adopt_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-
-        let d1 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-        let mid: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
-        assert!(mid.get("loopback_wdas").is_none(), "drained device A must be cleared: {mid}");
-        assert_eq!(mid["tunnel_wdas"], serde_json::json!({ UDID_B: [3002, "fd35:a1::1"] }));
-        drop(d1);
-
-        std::fs::set_permissions(&adopt_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let _d2 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-        assert_eq!(crate::adopt::read(&adopt_dir, UDID_A).unwrap().unwrap().pid, 9001);
-        let rec_b = crate::adopt::read(&adopt_dir, UDID_B).unwrap().expect("B migrated after chmod");
-        assert_eq!(
-            (rec_b.pid, rec_b.tunnel_address, rec_b.legacy_pid_only),
-            (3002, Some("fd35:a1::1".parse().unwrap()), true)
-        );
-        let final_state: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap()).unwrap();
-        assert_no_legacy_state_keys(&final_state, "partial drain clean after retry");
-    }
-}
-
-/// Multi-instance safety (B12): an existing newer `wda-adopt/<UDID>.json` written by another instance (or earlier run)
-/// must never be overwritten by eager migration from an older `state.json`, and `state.json` is still cleaned.
-#[tokio::test]
-async fn eager_migration_does_not_overwrite_newer_wda_adopt_record() {
-    const UDID_A: &str = "00008130-00000000000000AA";
-    const UDID_B: &str = "00008020-00000000000000BB";
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("state.json"), include_str!("../../testdata/legacy_state_v0_3_8.json")).unwrap();
-
-    let adopt_dir = dir.path().join("wda-adopt");
-    let newer_a = crate::adopt::write(
-        &adopt_dir,
-        UDID_A,
-        crate::adopt::Record {
-            pid: 9999,
-            bundle: "com.example.WebDriverAgentRunner.xctrunner".into(),
-            team: Some("TEAM0000AA".into()),
-            executable: Some("/private/var/containers/Bundle/Application/X/WebDriverAgentRunner-Runner.app/R".into()),
-            started: Some("786000000.500000".into()),
-            loopback: true,
-            tunnel_address: None,
-            owner_id: "inst-peer".into(),
-            generation: 0,
-            cleanup_pending: false,
-            legacy_pid_only: false,
-        },
-    )
-    .unwrap();
-
-    let d = TestDaemon::from_parts(Daemon::new(Config::for_test(dir.path())), dir);
-    // Device A's newer record is untouched (exact equality including generation and legacy_pid_only = false).
-    assert_eq!(crate::adopt::read(&adopt_dir, UDID_A).unwrap(), Some(newer_a));
-    // Device B (absent before) was migrated cleanly.
-    let rec_b = crate::adopt::read(&adopt_dir, UDID_B).unwrap().expect("absent B migrated");
-    assert_eq!(
-        (rec_b.pid, rec_b.tunnel_address, rec_b.legacy_pid_only),
-        (3002, Some("fd35:a1::1".parse().unwrap()), true)
-    );
-
-    // state.json was cleaned immediately because both entries drained.
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(d.path().join("state.json")).unwrap()).unwrap();
-    assert_no_legacy_state_keys(&saved, "after no-clobber migration");
-}
-
-/// Immediate post-migration cleanup (B16): once startup migrates legacy WDA records and cleans `state.json`,
-/// stopping and removing device A's `wda-adopt/A.json` (without any further `state.json` writes) must NOT cause
-/// device A's stopped legacy PID to resurrect on the next daemon restart.
-#[tokio::test]
-async fn migrated_legacy_wda_stopped_and_removed_does_not_resurrect_on_restart() {
-    const UDID_A: &str = "00008130-00000000000000AA";
-    const UDID_B: &str = "00008020-00000000000000BB";
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    std::fs::write(dir.join("state.json"), include_str!("../../testdata/legacy_state_v0_3_2.json")).unwrap();
-
-    // 1. First start migrates A and B and immediately saves clean state.json.
-    let d1 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-    assert!(crate::adopt::read(&d1.cfg.adopt_dir(), UDID_A).unwrap().is_some());
-    assert!(crate::adopt::read(&d1.cfg.adopt_dir(), UDID_B).unwrap().is_some());
-    // 2. Simulate stopping A (e.g. native_online -> detached_stopped) and removing wda-adopt/A.json without saving state.json.
-    crate::adopt::remove(&d1.cfg.adopt_dir(), UDID_A).unwrap();
-    assert!(crate::adopt::read(&d1.cfg.adopt_dir(), UDID_A).unwrap().is_none());
-    drop(d1);
-
-    // 3. Restart daemon -> A must stay gone (not re-migrated from stale state.json), while B stays in wda-adopt/.
-    let d2 = ShutdownGuard::new(Daemon::new(Config::for_test(dir)));
-    assert_eq!(
-        crate::adopt::read(&d2.cfg.adopt_dir(), UDID_A).unwrap(),
-        None,
-        "stopped legacy WDA for A must not resurrect from state.json on restart"
-    );
-    let rec_b = crate::adopt::read(&d2.cfg.adopt_dir(), UDID_B).unwrap().expect("B stays recorded");
-    assert_eq!((rec_b.pid, rec_b.legacy_pid_only), (2002, true));
-}
-
 /// Case-insensitive dedup on load (M6): if `state.json` already has device A under a lowercase key in `screens`
 /// with size X, and legacy `screen` + `screen_udid` carry uppercase A with size Y, loading must keep the single
 /// existing entry with size X, and saving must not emit a second key differing only by case.
@@ -2142,38 +1542,6 @@ fn legacy_screen_migration_preserves_existing_case_insensitive_screens_entry() {
     assert_eq!(screens.len(), 1, "saved state.json must contain only one key for device A: {saved}");
     assert_eq!(screens.get(LOWER_A), Some(&serde_json::json!({ "width": SIZE_X.width, "height": SIZE_X.height })));
     assert!(!screens.contains_key(UPPER_A));
-}
-
-/// Named instances (M7): loading a `state.json` that happens to contain legacy `detached_wdas` and running
-/// `migrate_legacy_detached_wdas(..., is_default_instance = false)` must neither create/write `adopt_dir` nor
-/// write any `detached_*` legacy keys back when `try_save` runs.
-#[test]
-fn named_instance_drops_legacy_detached_wdas_without_touching_adopt_dir_or_saving_legacy_keys() {
-    const UDID_A: &str = "00008130-00000000000000AA";
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let state_path = dir.join("state.json");
-    let adopt_dir = dir.join("wda-adopt");
-    std::fs::write(
-        &state_path,
-        serde_json::to_vec_pretty(&serde_json::json!({
-            "team_id": "TEAM0000AA",
-            "detached_wdas": { UDID_A: 2048 },
-            "loopback_wdas": { UDID_A: 2048 }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    let mut p = Persisted::load_checked(&state_path).unwrap();
-    let summary = p.migrate_legacy_detached_wdas(&adopt_dir, "inst-named", false);
-    assert_eq!(summary, crate::core::persist::LegacyWdaMigration::default());
-    assert!(!adopt_dir.exists(), "named instance must not create or write adopt_dir");
-
-    p.try_save(&state_path).unwrap();
-    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&state_path).unwrap()).unwrap();
-    assert_no_legacy_state_keys(&saved, "named instance save after dropping legacy detached_wdas");
-    assert_eq!(saved["team_id"], "TEAM0000AA");
 }
 
 fn connect(g: &mut Inner, udid: &str, name: &str) {
@@ -2611,48 +1979,6 @@ async fn web_eval_releases_admission_pass_while_waiting_for_scope_approval_and_t
         .await;
 }
 
-/// B1-8(1): `Daemon::try_new` refuses startup when `state.json` fails with a non-`NotFound` I/O error, and
-/// `Daemon::new` marks persisted state read-only (`save_blocked`) so subsequent saves can never overwrite the file.
-#[tokio::test]
-async fn daemon_try_new_refuses_unreadable_state_and_daemon_new_blocks_overwrite() {
-    use std::os::unix::fs::PermissionsExt;
-
-    // Case 1: directory at `state.json` guarantees a non-NotFound I/O error (EISDIR) even under root.
-    let dir_eisdir = tempfile::tempdir().unwrap();
-    let cfg_dir = Config::for_test(dir_eisdir.path());
-    std::fs::create_dir_all(cfg_dir.state_file()).unwrap();
-    let err = Daemon::try_new(cfg_dir.clone()).err().expect("try_new must fail on EISDIR");
-    assert_ne!(err.kind(), std::io::ErrorKind::NotFound);
-
-    let d_blocked = TestDaemon::from_parts(Daemon::new(cfg_dir), dir_eisdir);
-    {
-        let mut g = d_blocked.inner.lock().await;
-        assert!(g.persisted.save_blocked);
-        g.persisted.wda_bundle = Some("com.example.wda".into());
-        assert!(g.persisted.try_save(&d_blocked.cfg.state_file()).is_err(), "save_blocked must reject writes");
-    }
-
-    // Case 2: chmod 000 regular file (when not running as root) proves the existing file is never clobbered.
-    if unsafe { libc::geteuid() } != 0 {
-        let dir_perm = tempfile::tempdir().unwrap();
-        let cfg = Config::for_test(dir_perm.path());
-        let state_path = cfg.state_file();
-        let original = br#"{"wda_bundle":"com.example.keepme"}"#;
-        std::fs::write(&state_path, original).unwrap();
-        std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o000)).unwrap();
-
-        assert!(Daemon::try_new(cfg.clone()).is_err(), "try_new must refuse unreadable state.json");
-        let d = TestDaemon::from_parts(Daemon::new(cfg), dir_perm);
-        {
-            let mut g = d.inner.lock().await;
-            g.persisted.wda_bundle = Some("com.example.overwrite".into());
-            assert!(g.persisted.try_save(&state_path).is_err());
-        }
-        std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(std::fs::read(&state_path).unwrap(), original, "unreadable state.json must remain untouched");
-    }
-}
-
 /// B1-8(1): corrupt `state.json` is atomically backed up to `state.json.corrupt` during `Daemon::try_new` startup
 /// before empty-state writes can proceed.
 #[tokio::test]
@@ -2791,4 +2117,149 @@ async fn list_apps_request_filters_hidden_system_services_from_text_and_data() {
         );
         assert_eq!(d.resolve_cached(&mut g, "PDUIApp").await.unwrap(), None);
     }
+}
+
+#[test]
+fn corrupt_state_file_loads_as_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let p = dir.join("state.json");
+    std::fs::write(&p, b"{not json").unwrap();
+    assert!(Persisted::load(&p).selected_udid.is_none());
+    assert!(!p.exists(), "corrupt file should have been moved aside to .corrupt");
+    assert_eq!(std::fs::read(dir.join("state.json.corrupt")).unwrap(), b"{not json");
+}
+
+/// B1-8(1): `Daemon::try_new` refuses startup when `state.json` fails with a non-`NotFound` I/O error, and
+/// `Daemon::new` marks persisted state read-only (`save_blocked`) so subsequent saves can never overwrite the file.
+#[tokio::test]
+async fn daemon_try_new_refuses_unreadable_state_and_daemon_new_blocks_overwrite() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Case 1: directory at `state.json` guarantees a non-NotFound I/O error (EISDIR) even under root.
+    let dir_eisdir = tempfile::tempdir().unwrap();
+    let cfg_dir = Config::for_test(dir_eisdir.path());
+    std::fs::create_dir_all(cfg_dir.state_file()).unwrap();
+    let err = Daemon::try_new(cfg_dir.clone()).err().expect("try_new must fail on EISDIR");
+    assert_ne!(err.kind(), std::io::ErrorKind::NotFound);
+
+    let d_blocked = TestDaemon::from_parts(Daemon::new(cfg_dir), dir_eisdir);
+    {
+        let mut g = d_blocked.inner.lock().await;
+        assert!(g.persisted.save_blocked);
+        g.persisted.selected_udid = Some("PHONE-SAVED".into());
+        assert!(g.persisted.try_save(&d_blocked.cfg.state_file()).is_err(), "save_blocked must reject writes");
+    }
+
+    // Case 2: chmod 000 regular file (when not running as root) proves the existing file is never clobbered.
+    if unsafe { libc::geteuid() } != 0 {
+        let dir_perm = tempfile::tempdir().unwrap();
+        let cfg = Config::for_test(dir_perm.path());
+        let state_path = cfg.state_file();
+        let original = br#"{"selected_udid":"KEEP-ME"}"#;
+        std::fs::write(&state_path, original).unwrap();
+        std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        assert!(Daemon::try_new(cfg.clone()).is_err(), "try_new must refuse unreadable state.json");
+        let d = TestDaemon::from_parts(Daemon::new(cfg), dir_perm);
+        {
+            let mut g = d.inner.lock().await;
+            g.persisted.selected_udid = Some("OVERWRITE".into());
+            assert!(g.persisted.try_save(&state_path).is_err());
+        }
+        std::fs::set_permissions(&state_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read(&state_path).unwrap(), original, "unreadable state.json must remain untouched");
+    }
+}
+
+#[tokio::test]
+async fn session_caches_and_hid_state_reset_cleanly_while_preserving_recovery_ledger() {
+    let d = test_daemon("session-caches-hid-reset");
+    let mut g = d.inner.lock().await;
+    let now = Instant::now();
+
+    // Populate every SessionCaches field
+    g.cache.elements = Some((now, ictl_ui::Tree::default()));
+    g.cache.screenshot = Some(CachedShot {
+        at: now,
+        img: Arc::new(ictl_imaging::solid_decoded_for_test(1, 1, [0, 0, 0, 0])),
+        thumb: vec![1, 2, 3],
+        png_len: 10,
+        via: "CoreDevice",
+    });
+    g.cache.swiped_snap = Some(Swiped::now(
+        ictl_device::ax::AxScreen {
+            app: Vec::new(),
+            app_complete: true,
+            app_cutoff: None,
+            overlays: Vec::new(),
+            overlays_complete: true,
+            overlays_cutoff: None,
+            app_pid: 1,
+            springboard_front: false,
+            at: now,
+        },
+        true,
+    ));
+    g.cache.sparse_pid = Some((now, 42));
+    g.cache.unlocked_at = Some(now);
+    g.cache.seen.saw_thumb(vec![9, 9]);
+    g.cache.before_action = Some(g.cache.seen.clone());
+    g.cache.repeats.start(&Request::Status);
+    g.cache.acted_at = Some(now);
+
+    // Populate HidState ephemeral fields
+    g.session.hid.used = Some(now);
+    g.session.hid.closed_at = Some(now);
+    g.session.hid.touch_rotation = Some(Rotation::Portrait);
+    g.session.hid.touch_device_id = Some(9);
+
+    // Populate cross-session recovery ledger (must survive close_hid, drop_session, and forget_device)
+    g.session.hid_orphans.insert("PHONE-A".into(), 1);
+    g.session.hid_lost_here.insert("PHONE-A".into());
+    g.session.lost_contact = Some(("PHONE-A".into(), (12, 34)));
+
+    // Populate device-scoped PerDevice fields (must survive drop_session, cleared on forget_device)
+    g.dev.last_lock = Some(now);
+    g.dev.bundles.insert(42, "com.example.app".into());
+    d.observe_rotation(&mut g, Rotation::TopToRight, RotationSource::SpringBoard).await;
+
+    // 1. close_hid clears active HID/touch fields without wiping SessionCaches, closed_at, or recovery ledger
+    close_hid(&mut g).await;
+    assert!(g.session.hid.touch_rotation.is_none());
+    assert!(g.session.hid.touch_device_id.is_none());
+    assert!(g.session.hid.used.is_none());
+    assert!(g.session.hid.closed_at.is_some());
+    assert!(g.cache.unlocked_at.is_some() && g.cache.sparse_pid.is_some() && g.cache.seen.thumb.is_some());
+    assert!(g.session.hid_orphans.contains_key("PHONE-A") && g.session.lost_contact.is_some());
+
+    // 2. drop_session resets every SessionCaches field + HidState::closed_at while keeping recovery ledger & PerDevice
+    g.session.hid.used = Some(now);
+    g.session.hid.touch_rotation = Some(Rotation::Portrait);
+    g.session.hid.touch_device_id = Some(9);
+    d.drop_session(&mut g).await;
+    assert!(g.cache.elements.is_none());
+    assert!(g.cache.screenshot.is_none());
+    assert!(g.cache.swiped_snap.is_none());
+    assert!(g.cache.sparse_pid.is_none());
+    assert!(g.cache.unlocked_at.is_none());
+    assert!(g.cache.seen.tree.is_none() && g.cache.seen.thumb.is_none());
+    assert!(g.cache.before_action.is_none());
+    assert_eq!(g.cache.repeats, Default::default());
+    assert!(g.cache.acted_at.is_none());
+    assert!(g.session.hid.used.is_none() && g.session.hid.closed_at.is_none());
+    assert!(g.session.hid.touch_rotation.is_none() && g.session.hid.touch_device_id.is_none());
+    assert!(g.session.hid_orphans.contains_key("PHONE-A") && g.session.hid_lost_here.contains("PHONE-A"));
+    assert_eq!(g.session.lost_contact, Some(("PHONE-A".into(), (12, 34))));
+    assert!(g.dev.last_lock.is_some());
+    assert_eq!(g.dev.bundles.get(42).map(String::as_str), Some("com.example.app"));
+    assert_eq!(g.dev.last_rotation().map(|(_, r)| r), Some(Rotation::TopToRight));
+
+    // 3. forget_device clears device-scoped PerDevice state while STILL preserving cross-session recovery ledger
+    d.forget_device(&mut g).await;
+    assert!(g.dev.last_lock.is_none());
+    assert!(g.dev.bundles.get(42).is_none());
+    assert!(g.dev.last_rotation().is_none());
+    assert!(g.session.hid_orphans.contains_key("PHONE-A") && g.session.hid_lost_here.contains("PHONE-A"));
+    assert_eq!(g.session.lost_contact, Some(("PHONE-A".into(), (12, 34))));
 }

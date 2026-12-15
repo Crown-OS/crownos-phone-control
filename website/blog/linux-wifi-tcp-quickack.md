@@ -7,7 +7,7 @@ description: "在 Rust 用户态 TCP-over-TLS 隧道里，不用 tcpdump 找出 
 
 [iphone-control](https://github.com/Derrors/iphone-control) 是一个单文件的 Rust 守护进程，在 Linux 和 macOS 上通过 USB 或 Wi-Fi 控制真机 iPhone / iPad，不需要 Xcode，也不需要越狱。给 Linux 补 Wi-Fi 控制时，我发现每个请求都比预期慢了四十多毫秒。
 
-先看几个数。局域网里，有线接入的 Linux 主机到 iPhone 的 RTT 约 2.9 ms；走 USB 时，经 iOS 17+ 的 CoreDevice 隧道发一次查询要 1.0–2.9 ms。换成 Wi-Fi，同一个查询的 P50 变成了 52–57 ms，差不多是 RTT 的 18 倍。
+先看几个数。局域网里，有线接入的 Linux 主机到 iPhone 的 RTT 约 2.9 ms；走 USB 时，经 CoreDevice 隧道发一次查询要 1.0–2.9 ms。换成 Wi-Fi，同一个查询的 P50 变成了 52–57 ms，差不多是 RTT 的 18 倍。
 
 还有一处对不上。之前的基准测试把隧道内查询和隧道外直连 `lockdownd` 的查询交替着跑，那时 `lockdownd` 只要 6.5 ms；后来把 `lockdownd` 单独拿出来连续跑，P50 也到了 48.6 ms。
 
@@ -15,7 +15,7 @@ description: "在 Rust 用户态 TCP-over-TLS 隧道里，不用 tcpdump 找出 
 
 ## 协议栈：TCP 套 TLS，再套 TCP
 
-从 iOS 17 开始，开发者服务和 CoreDevice 服务（无障碍树、HID 触控与按键、截屏、启停应用等）都要经过一条加密的用户态 IPv6 隧道：
+开发者服务和 CoreDevice 服务（无障碍树、HID 触控与按键、截屏、启停应用等）都要经过一条加密的用户态 IPv6 隧道：
 
 ```text
 应用层协议（plist / RemoteXPC / DTX）

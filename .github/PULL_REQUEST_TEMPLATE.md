@@ -20,7 +20,7 @@
 - [ ] `tests/device/scenarios.py` passes on this branch: <!-- which scenarios; `lock` / `url` if the change concerns them -->
 - [ ] The same steps on `main` or the latest release, same device, for comparison (`run.py --repeat 5 --json`, `compare.py`); no step clearly slower, or why:
 - [ ] Steps exercising this change: <!-- what you ran -->
-- [ ] Longer run (WDA start-up/recovery, reconnecting, unlocking, live picture, timers): <!-- duration and result, or "not affected" -->
+- [ ] Longer run (getting ready/recovery, reconnecting, unlocking, live picture, timers): <!-- duration and result, or "not affected" -->
 - [ ] Not needed: the change doesn't touch code that talks to a phone — why:
 
 <details><summary>run.py output</summary>

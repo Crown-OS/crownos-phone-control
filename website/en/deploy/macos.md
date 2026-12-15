@@ -7,14 +7,14 @@ description: "Install and run iphone-control on macOS (Apple Silicon and Intel) 
 iphone-control also runs directly on a Mac, using the usbmuxd that ships with macOS. No Xcode and no paid developer account. It works much like on Linux; the differences are listed under [Known differences](#known-differences).
 
 ::: info Verified
-Verified on Apple Silicon Macs: on 2026-12-07, v0.3.8 was regression-tested on macOS (Darwin 27.2.0 / arm64) with an iPhone 18 Pro Max (iOS 27.2.1), covering iOS 27 native control, WDA signing and background launch, VideoToolbox hardware H.264 (without ffmpeg), USB/Wi-Fi wireless control and handoff, `libproc` task self-control blocking, launchd services, and `kill -9` crash-recovery detection (an earlier run on 2026-11-03 on M3 Pro / macOS 26.6.2 + iPhone 15 Pro Max / iOS 27.0.1 also verified continuous use with Finder open and a 30-minute tunnel soak). Multi-device switching with two or more devices connected on macOS, and Intel Mac packages (provided from 0.2.14, cross-compiled on Apple Silicon and tested under Rosetta), have not yet been verified on real hardware. Steps and results: [macOS verification](https://github.com/Derrors/iphone-control/blob/main/docs/dev/macos-verification.md) (in Chinese).
+Verified on Apple Silicon Macs: on 2026-12-07, v0.3.8 was regression-tested on macOS (Darwin 27.2.0 / arm64) with an iPhone 18 Pro Max (iOS 27.2.1), covering iOS 27 native control, VideoToolbox hardware H.264 (without ffmpeg), USB/Wi-Fi wireless control and handoff, `libproc` task self-control blocking, launchd services, and `kill -9` crash-recovery detection (an earlier run on 2026-11-03 on M3 Pro / macOS 26.6.2 + iPhone 15 Pro Max / iOS 27.0.1 also verified continuous use with Finder open and a 30-minute tunnel soak). Multi-device switching with two or more devices connected on macOS, and Intel Mac packages (provided from 0.2.14, cross-compiled on Apple Silicon and tested under Rosetta), have not yet been verified on real hardware. Steps and results: [macOS verification](https://github.com/Derrors/iphone-control/blob/main/docs/dev/macos-verification.md) (in Chinese).
 :::
 
 ## You need
 
 - A Mac on macOS 11 or later, Apple Silicon or Intel (Intel packages from 0.2.14; earlier versions build from source with Xcode Command Line Tools and Rust 1.89+). The script installer requires Python 3 and OpenSSL 3 on PATH. Full Xcode is **not** needed
-- An iPhone or iPad, connected with a cable that carries **data**. iOS 27 or later is recommended (native control); iOS 17 and later work
-- On iOS 26 and earlier, a free Apple ID (a dedicated one is recommended)
+- An iPhone or iPad, connected with a cable that carries **data**. iOS 27 or later
+- The Developer Disk Image from your own Xcode ([docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md)). **Please verify the Xcode license (EULA) for your specific use case.**
 
 ## Install
 
@@ -61,7 +61,7 @@ Connect the phone with a cable, then:
 iphone-control
 ```
 
-The first run walks you through setup step by step: language, proxy, background service, pairing, Developer Mode (and on iOS 26 and earlier, Apple ID and signing and installing WDA), auto-unlock and notifications (optional), and registering with Claude Code and Codex. What to do on the phone is in [Getting Started](../guide/getting-started#first-run). If the phone already trusts this Mac (from Finder), the pairing step just says it is paired. Once set up, running `iphone-control` again only shows the status.
+The first run walks you through setup step by step: language, proxy, background service, pairing, Developer Mode, auto-unlock and notifications (optional), and registering with Claude Code and Codex. What to do on the phone is in [Getting Started](../guide/getting-started#first-run). If the phone already trusts this Mac (from Finder), the pairing step just says it is paired. Once set up, running `iphone-control` again only shows the status.
 
 ### Doing it by hand
 
@@ -99,7 +99,7 @@ The daemon pauses while the Mac sleeps. For long unattended runs, run `caffeinat
 ## Everyday commands
 
 ```bash
-iphone-control status    # state, signing time left, recent log
+iphone-control status    # state, recent log
 iphone-control doctor    # layer-by-layer checks
 ```
 
@@ -115,7 +115,7 @@ sudo launchctl kickstart -k system/com.apple.usbmuxd
 
 Read the upgrade notes in the [changelog](https://github.com/Derrors/iphone-control/blob/main/CHANGELOG.md) first.
 
-For a managed script installation, let AI tasks finish, then run `iphone-control update`. A Viewer running as a background service is stopped for the upgrade and started again afterwards, and idle MCP clients can stay open (they hold the device only during a tool call); a `viewer`, `wda-bridge` or `task run` you started by hand in a terminal has to be closed first. On Homebrew the same command upgrades the executable on disk through the tap. A running `brew services` service is restarted afterwards. Reconnect your MCP client once (in Claude Code, run `/mcp`) to get the new version's tools.
+For a managed script installation, let AI tasks finish, then run `iphone-control update`. A Viewer running as a background service is stopped for the upgrade and started again afterwards, and idle MCP clients can stay open (they hold the device only during a tool call); a `viewer` or `task run` you started by hand in a terminal has to be closed first. On Homebrew the same command upgrades the executable on disk through the tap. A running `brew services` service is restarted afterwards. Reconnect your MCP client once (in Claude Code, run `/mcp`) to get the new version's tools.
 
 For a source build, run the following commands.
 
@@ -132,10 +132,9 @@ For a signed script installation, run `sh iphone-control-install.sh --uninstall`
 All of them keep your data and settings. To remove them too:
 
 ```bash
-rm -rf ~/.local/share/iphone-control ~/.config/iphone-control   # deletes the Apple ID session and signed WDA
+rm -rf ~/.local/share/iphone-control ~/.config/iphone-control   # deletes settings, passcodes and the disk image copy
 ```
 
-If WDA was used, delete the WebDriverAgent app on the phone; its profile under *VPN & Device Management* goes with it.
 
 ## Known differences
 
@@ -151,4 +150,4 @@ If WDA was used, delete the WebDriverAgent app on the phone; its profile under *
 | Control page H.264 video | Requires `ffmpeg` (GPU encoding preferred) | Calls VideoToolbox directly, **no ffmpeg needed** (ffmpeg only needed for HEVC-to-H.264 transcoding) |
 | Local HTTP anti-self-control | Identifies caller process via `/proc` | Identifies caller process via `libproc` |
 
-Not yet verified on a Mac: whether Xcode's *Devices and Simulators* window competes for the connection, pairing a phone with the Mac for the first time, iPads, several devices, and a real Intel Mac (the Intel package was only tested under Rosetta). [Reports](https://github.com/Derrors/iphone-control/issues) are welcome.
+Not yet verified on a Mac: whether Xcode's *Devices and Simulators* window competes for the connection, pairing a phone with the Mac for the first time, iPads, several devices, and a real Intel Mac (the Intel package was only tested under Rosetta). [Reports](https://github.com/Crown-OS/crownos-phone-control/issues) are welcome.

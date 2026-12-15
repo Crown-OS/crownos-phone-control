@@ -295,8 +295,6 @@ function startMockDaemon(socketPath) {
     pinned: null,
     pinned_by_env: false,
     persisted: {
-      wda_bundle: null,
-      profile_expires: null,
       screen: { width: 320, height: 640 },
       screen_udid: MOCK_DEVICE.udid,
       screens: { [MOCK_DEVICE.udid]: { width: 320, height: 640 } },
@@ -372,7 +370,6 @@ function startMockDaemon(socketPath) {
               text: 'ok',
               data: {
                 type: 'status',
-                wda_ready: true,
                 locked: false,
                 possibly_locked: false,
                 foreground: 'com.apple.springboard',
@@ -425,7 +422,7 @@ function startMockDaemon(socketPath) {
           }
           case 'mjpeg_stream':
             if (snapshot.native) {
-              writeJson(sock, { kind: 'error', message: 'WDA is not running' });
+              writeJson(sock, { kind: 'error', message: 'The phone isn\'t ready yet' });
               sock.end();
               return;
             }
@@ -1032,7 +1029,7 @@ async function smoke_same_phone_handoff(page, mockDaemon) {
 async function smoke_native_video_recovery(page, mockDaemon) {
   const start = await page.evalJs('performance.timeOrigin');
   const videoUrl = '/video?src=device&udid=' + MOCK_DEVICE.udid;
-  assert.equal(await page.evalJs(`fetch('${videoUrl}').then(r => r.status)`), 404, 'iOS 26 has no native screen stream');
+  assert.equal(await page.evalJs(`fetch('${videoUrl}').then(r => r.status)`), 404, 'a phone below iOS 27 has no screen stream');
   page.clearNetworkRecords();
   mockDaemon.nativeWifi('preparing');
   const native = r => r.url.includes('/video?') && r.url.includes('src=device') && r.url.includes('feed=');

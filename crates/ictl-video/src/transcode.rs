@@ -1142,7 +1142,7 @@ mod tests {
         assert!(next_encoder(&enc, &mut hub_b).await, "second concurrent stand-in hub must fall back to x264");
         assert_eq!(hub_b.label, "x264");
         assert!(!hub_b.stand_in);
-        assert_eq!(enc.label(), Some("VideoToolbox"), "Kind::Native for WDA MJPEG must remain untouched");
+        assert_eq!(enc.label(), Some("VideoToolbox"), "Kind::Native must remain untouched");
     }
 
     #[tokio::test]

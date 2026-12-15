@@ -48,14 +48,14 @@ fn lock(dir: &Path, operation: libc::c_int) -> io::Result<ictl_fs::FileLock> {
 }
 
 /// Busy is not always a client: the daemon itself holds the shared lease while it works on the phone (every
-/// status tick, starting WDA, re-signing, the Apple ID check), from milliseconds to a couple of minutes
+/// status tick, preparing the phone), from milliseconds to a couple of minutes
 pub fn exclusive() -> io::Result<ictl_fs::FileLock> {
     lock(&host_dir()?, libc::LOCK_EX).map_err(|e| {
         if e.kind() == io::ErrorKind::WouldBlock {
             io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "the phone is in use by a client (control page, MCP) or by the daemon's own work \
-                 (status check, starting WDA, re-signing)",
+                 (status check, preparing the phone)",
             )
         } else {
             e

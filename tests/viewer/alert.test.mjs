@@ -50,7 +50,7 @@ test('a system alert shows over the picture, its buttons tap where they are', as
 test('only asked while the page shows the phone\'s own video', async () => {
   const p = page({ device: false, alert: prompt });
   await p.pollAlert();
-  assert.deepEqual(p.calls, [], 'WDA\'s picture shows alerts itself');
+  assert.deepEqual(p.calls, [], 'nothing to ask while the phone\'s own video isn\'t shown');
   assert.equal(p.el.hidden, true);
 });
 

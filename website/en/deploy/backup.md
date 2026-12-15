@@ -1,5 +1,5 @@
 ---
-description: "Understand what iphone-control stores in its local data directory and how to back up or migrate Apple ID sessions, signing keys, and config."
+description: "Understand what iphone-control stores in its local data directory and how to back up or migrate settings, passcodes and the developer disk image."
 ---
 
 # Data and Backups
@@ -8,8 +8,6 @@ description: "Understand what iphone-control stores in its local data directory 
 
 | Path | Contents | If lost |
 |---|---|---|
-| `account/` | Apple ID session, signing key and certificate (WDA only) | Log in again; a new certificate is created |
-| `wda/` | Signed WebDriverAgent (WDA only) | Re-signed automatically |
 | `ddi/` | Developer Disk Image cache | Downloaded again |
 | `secrets/passcodes/` | Per-device passcodes (only with auto-unlock) | Run `passcode set` again |
 | `secrets/unlock-disabled/` | Per-device auto-unlock disabled records | Losing these removes a safeguard: a device that previously failed auto-unlock could retry a wrong passcode |
@@ -20,16 +18,15 @@ description: "Understand what iphone-control stores in its local data directory 
 | `tasks/` | The last 50 AI tasks | The page no longer shows earlier tasks; nothing else |
 | `hid-open/` | Which phones have the screen media stream open (empty files) | Nothing to back up |
 | `run-state.json` | Daemon live-run marker, watchdog exit record, and abnormal-restart alert cooldown state | Nothing to back up |
-| `state.json` | Signed WDA details (Team ID, bundle id, profile expiry), selected device, each device's screen size, last signing result, Wi-Fi enrollment and block lists (legacy 0.3.x keys are no longer written; upgraded in one direction on load) | The daemon starts as if WDA isn't signed: run `sign` or `setup` again, `select` again if you had selected a device, and `wifi on` again for wireless devices |
-| `wda-adopt/` | Background WDA adoption records (per UDID, shared across instances) | Nothing to back up; the daemon launches WDA fresh when needed |
+| `state.json` | Selected device, each device's screen size, Wi-Fi enrollment and block lists (keys from older versions are dropped on load) | `select` again if you had selected a device, and `wifi on` again for wireless devices |
 | `devices/` | Per-device lease lock files (`<UDID>.lock`) shared across named instances | Nothing to back up; recreated on demand |
-| `instances/<name>/` | Per-instance data directory for each [named instance](../guide/instances) (its own `state.json`, `mcp-devices.json`, `tasks/`, `logs/`, `wda/`, `ddi/`, etc.) | Loses that instance's selection, Wi-Fi grants, task logs, and WDA/DDI caches; shared account, passcodes, and viewer tokens at the root stay intact |
+| `instances/<name>/` | Per-instance data directory for each [named instance](../guide/instances) (its own `state.json`, `mcp-devices.json`, `tasks/`, `logs/`, `ddi/`, etc.) | Loses that instance's selection, Wi-Fi grants, task logs and disk image copy; passcodes and viewer tokens at the root stay intact |
 | `logs/` | Event log `daemon.log` (the legacy `UNLOCK-DISABLED` shadow for 0.3.2 and earlier is no longer written; upgraded once on load and removed) | The logs don't matter; active disabled records live in `secrets/unlock-disabled/` |
 
 Location: `~/.local/share/iphone-control` (mode 0700), on Linux and macOS alike, whether installed with the one command, Homebrew, the .deb or from source. Pairing records aren't in it; the system usbmuxd keeps them, in `/var/lib/lockdown` on Linux and `/var/db/lockdown` on macOS (shared with Finder). Settings are in `~/.config/iphone-control/env`, which holds notification secrets: don't share it either. When using [named instances](../guide/instances), their registrations and per-instance overrides live under `~/.config/iphone-control/instances/`.
 
 ::: danger These are secrets
-The data directory can log in to your Apple ID developer account, connect to the phone without confirmation, and — with auto-unlock — contains the passcode in plain text. Never commit or share it, and keep backups encrypted.
+The data directory can connect to the phone without confirmation, and — with auto-unlock — contains the passcode in plain text. Never commit or share it, and keep backups encrypted.
 :::
 
 ## Back up

@@ -9,8 +9,8 @@ Install the program, plug in the phone, run `iphone-control` and follow the guid
 ## You need
 
 - A host: a Mac with Apple silicon or Intel, or Linux (x86_64, aarch64)
-- An iPhone or iPad and a cable that carries data. **iOS 27 or later is recommended**: native control, nothing installed on the phone, no Apple ID. iOS 17–26 work too, through WebDriverAgent
-- On iOS 26 and earlier, a free Apple ID (a dedicated one is recommended) to sign WebDriverAgent
+- An iPhone or iPad and a cable that carries data. **iOS 27 or later**: native control, nothing installed on the phone, no Apple ID
+- The Developer Disk Image from your own Xcode, taken once with `scripts/extract-ddi-from-xcode.py` ([docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md)). **Please verify the Xcode license (EULA) for your specific use case.**
 - Internet access to Apple and GitHub from the host (the guide asks for a proxy if you need one)
 
 ::: warning One phone, one owner
@@ -82,9 +82,6 @@ Then run the [signed installer](#install). If your old installation used `--pref
 
 ## 2. Plug in the phone and run iphone-control {#first-run}
 
-![First-time setup paths: install the binary, pair and enable Developer Mode, branch automatically to iOS 27+ native control or iOS 17–26 WebDriverAgent, register MCP with your AI client, and optionally enable Wi-Fi control](/diagrams/setup-flow-en-light.svg){.light-only}
-![First-time setup paths: install the binary, pair and enable Developer Mode, branch automatically to iOS 27+ native control or iOS 17–26 WebDriverAgent, register MCP with your AI client, and optionally enable Wi-Fi control](/diagrams/setup-flow-en-dark.svg){.dark-only}
-
 Plug in the phone with a cable, unlock it, then run in a terminal:
 
 ```bash
@@ -92,8 +89,6 @@ iphone-control
 ```
 
 The first time, it walks you through setup step by step. Steps that are already done are skipped; if you stop halfway, running `iphone-control` again picks up where you left. It needs an interactive terminal.
-
-A phone on iOS 27 or later is controlled natively, so the guide skips the Apple ID and WDA steps: the rows marked *iOS 26 and earlier* below don't apply.
 
 | Step | What you do |
 |---|---|
@@ -103,10 +98,7 @@ A phone on iOS 27 or later is controlled natively, so the guide skips the Apple 
 | Waiting for the phone | Unlock it |
 | Pairing | On the phone, tap *Trust* when asked "Trust This Computer?", enter the passcode |
 | Developer Mode | On the phone: *Settings → Privacy & Security → Developer Mode → On*, restart, then tap *Turn On* after unlocking |
-| Apple ID (iOS 26 and earlier) | In the terminal, enter the Apple ID, password and two-factor code |
-| Sign and install WDA (iOS 26 and earlier) | Keep the phone unlocked |
-| Waiting for the phone to get ready (iOS 27 and later) | Keep it unlocked; usually a few seconds to half a minute |
-| Waiting for WDA (iOS 26 and earlier) | On the phone: *Settings → General → VPN & Device Management* → trust your Apple ID (needs internet); if asked to *enter the iPhone passcode for "XCTest"*, enter it |
+| Waiting for the phone to get ready | Keep it unlocked; usually a few seconds to half a minute. If the phone keeps not answering, the guide offers to pair it again: tap *Trust* on the phone |
 | Auto-unlock (optional) | Enter the passcode if you want it; see [Auto-unlock](./auto-unlock) |
 | Notifications (optional) | Pick Bark or Telegram and enter the key or token; a test message is sent. See [Notifications](./notifications) |
 | MCP registration | If Claude Code or Codex is found, press Enter to register with it |
@@ -114,15 +106,15 @@ A phone on iOS 27 or later is controlled natively, so the guide skips the Apple 
 
 You're finished when it says *All set*. Settings are saved in `~/.config/iphone-control/env`; see [Configuration](./configuration#settings-file).
 
-::: tip Your password stays in the terminal
-The Apple ID password and code are only typed here and never written to disk; only the resulting session is stored.
+::: warning Xcode license
+When control works, `status`, `doctor`, `setup` and the control page show: **Please verify the Xcode license (EULA) for your specific use case.** The developer disk image is Apple's file, taken from your own copy of Xcode.
 :::
 
 From then on, `iphone-control` just shows the status, and starts the daemon first if it isn't running. To change a setting, run `iphone-control setup --reconfigure` and pick the part to set up again; see [CLI](./cli#setup).
 
 ### Enable Wi-Fi control (optional) {#wifi}
 
-To keep controlling the device without a cable (iOS 17+, phone and host on the same LAN subnet), run while plugged in over USB:
+To keep controlling the device without a cable (phone and host on the same LAN subnet), run while plugged in over USB:
 
 ```bash
 iphone-control wifi on    # saves wireless authorization and pins the device's public key
@@ -150,7 +142,7 @@ The page needs a login, on this machine too; a browser stays logged in for 30 da
 ## Checking on it
 
 ```bash
-iphone-control status   # state, native or WDA, recent log
+iphone-control status   # state, recent log, Xcode license notice
 iphone-control doctor   # layer-by-layer checks with a fix for each failure
 ```
 
@@ -165,4 +157,4 @@ Something wrong? See the [FAQ](../troubleshoot/faq).
 | Homebrew | `brew services stop iphone-control`, then `brew uninstall iphone-control` |
 | .deb | `systemctl --user disable --now iphone-control`, then `sudo apt remove iphone-control` |
 
-The data directory `~/.local/share/iphone-control` (Apple ID session, signing, auto-unlock passcodes) stays; delete it if you no longer need it, and if WDA was used, remove WebDriverAgent on the phone.
+The data directory `~/.local/share/iphone-control` (settings, auto-unlock passcodes, the disk image copy) stays; delete it if you no longer need it.

@@ -1,9 +1,9 @@
-//! Native control of iOS 27 and later, without WebDriverAgent (`ICTL_IOS_BACKEND`, docs/dev/ios27-native.md):
-//! the screen through remoteAXService (`ictl_ax`, made into the element tree WDA's `/source` gives), touches,
+//! Native control of iOS 27 and later (docs/dev/ios27-native.md):
+//! the screen through remoteAXService (`ictl_ax`, made into an `ictl_ui` element tree), touches,
 //! keys and Home through HID, text through the pasteboard, apps and links through CoreDevice AppService, the lock
 //! state through lockdown.
 //!
-//! The tools keep their WDA code; where WDA isn't there they come here when [`Daemon::native`] says so.
+//! The tools come here when [`Daemon::native`] says so.
 
 mod app;
 mod ax;

@@ -1,10 +1,10 @@
-//! 状态机的纯逻辑部分：设备状态、WDA 启动退避、usbmuxd 漏设备判定。可单测，不碰设备。
+//! 状态机的纯逻辑部分：设备状态、准备手机的退避、usbmuxd 漏设备判定。可单测，不碰设备。
 
 use std::time::{Duration, Instant};
 
 pub use ictl_protocol::DeviceState;
 
-/// 准备手机、启动 WDA 失败后的退避：60s 起翻倍，上限 300s；等自动化密码时固定 [`PIN_RETRY`]；手机重新连上时重置，
+/// 准备手机失败后的退避：60s 起翻倍，上限 300s；手机重新连上时重置，
 /// 刚连上那一阵连不通先按 [`LINK_RETRY`] 重试
 #[derive(Debug, Clone)]
 pub struct Backoff {
@@ -16,8 +16,6 @@ pub struct Backoff {
 
 pub const BACKOFF_START: Duration = Duration::from_secs(60);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(300);
-/// Short: the prompt only comes up while WDA is being launched (see `supervise::PIN_ATTEMPT`)
-pub const PIN_RETRY: Duration = Duration::from_secs(5);
 /// 手机锁着、建不了隧道时多久再试（不用等 60 秒那么久：用户解锁后很快就能起来）
 pub const UNLOCK_RETRY: Duration = Duration::from_secs(20);
 /// The waits between tries while a connection just made can't be used yet: right after the cable is pulled, the
@@ -68,10 +66,6 @@ impl Backoff {
         Some(wait)
     }
 
-    pub fn waiting_for_pin(&mut self, now: Instant) {
-        self.retry_after(now, PIN_RETRY);
-    }
-
     /// 等用户在手机上操作（输密码、解锁）：固定间隔重试，不翻倍，用户弄好后很快就能起来
     pub fn retry_after(&mut self, now: Instant, d: Duration) {
         self.next_at = Some(now + d);
@@ -96,23 +90,6 @@ pub fn pick_device(udids: &[&str], pinned: Option<&str>, current: Option<&str>) 
     match pinned {
         Some(p) => pos(p),
         None => current.and_then(pos).or(if udids.is_empty() { None } else { Some(0) }),
-    }
-}
-
-/// WDA 连续几次探测不通才算挂（避免一次慢请求就重启它）
-#[derive(Debug, Default)]
-pub struct Misses(u32);
-
-impl Misses {
-    pub const LIMIT: u32 = 3;
-
-    pub fn hit(&mut self) -> bool {
-        self.0 += 1;
-        self.0 >= Self::LIMIT
-    }
-
-    pub fn reset(&mut self) {
-        self.0 = 0;
     }
 }
 
@@ -185,20 +162,6 @@ mod tests {
         assert_eq!(b.current_delay(), BACKOFF_START);
     }
 
-    /// 回归用例 #8：等自动化密码时固定间隔（[`PIN_RETRY`]，很短）重试，不指数退避
-    #[test]
-    fn pin_wait_retries_soon_without_backing_off() {
-        let t = Instant::now();
-        let mut b = Backoff::default();
-        b.failed(t);
-        b.failed(t);
-        b.waiting_for_pin(t);
-        assert!(!b.ready(t + PIN_RETRY - Duration::from_millis(1)));
-        assert!(b.ready(t + PIN_RETRY));
-        assert!(PIN_RETRY <= Duration::from_secs(10), "the prompt only shows while WDA is being launched");
-        assert_eq!(b.current_delay(), BACKOFF_START);
-    }
-
     #[test]
     fn device_pick_is_pinned_or_sticky() {
         let (a, b) = ("00008130-AAAA", "00008020-BBBB");
@@ -211,17 +174,6 @@ mod tests {
         assert_eq!(pick_device(&[a, b], Some("00008020-bbbb"), Some(a)), Some(1));
         assert_eq!(pick_device(&[a], Some(b), Some(a)), None);
         assert_eq!(pick_device(&[], None, None), None);
-    }
-
-    #[test]
-    fn misses_need_three_in_a_row() {
-        let mut m = Misses::default();
-        assert!(!m.hit());
-        assert!(!m.hit());
-        m.reset();
-        assert!(!m.hit());
-        assert!(!m.hit());
-        assert!(m.hit());
     }
 
     #[test]

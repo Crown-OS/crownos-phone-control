@@ -492,6 +492,7 @@ button.nav-device:disabled { cursor: default; }
 .device-sub { font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
 .nav-device-empty { color: var(--muted); font-size: var(--fs-sm); padding-block: 5px; }
 .nav-readout { display: grid; gap: 7px; margin: 0 6px; }
+.eula-note { margin: 0 6px; padding: 8px 10px; border-radius: 8px; font-size: var(--fs-xs); line-height: 1.45; box-shadow: inset 0 0 0 1px var(--warn-line); }
 .fact { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr); gap: 10px; align-items: baseline; }
 .fact-k { color: var(--muted); font-size: var(--fs-xs); }
 .fact-v { margin: 0; text-align: right; color: var(--text-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }

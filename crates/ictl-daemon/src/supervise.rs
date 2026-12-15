@@ -1,20 +1,16 @@
-//! 巡检和后台任务：每 10 秒推进状态机、后台启动 WDA、重签（含证书出问题时自动重签）、Apple ID 会话检查。
+//! 巡检和后台任务：每 10 秒推进状态机，挂载开发者镜像，连接无障碍服务。
 
 pub(crate) mod native;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ictl_device::{Device, DeviceError, Endpoint, Link, Rotation, Tunnel};
+use ictl_device::{DeviceError, Endpoint, Link, Rotation, Tunnel};
 
 use crate::claim::Round;
-use crate::core::{Daemon, Inner, RotationSource, Route, close_hid, close_tunnel_only};
+use crate::core::{Daemon, Inner, Route, close_hid, close_tunnel_only};
 use crate::machine::DeviceState;
 use crate::notify::Event;
-
-/// How long after an action an old screen size isn't measured again ([`Daemon::sample_display`]): someone tapping
-/// or swiping may well go on, and the measurement would sit in WDA's queue before their next gesture
-const ACTION_QUIET: Duration = Duration::from_secs(3);
 
 /// HID 会话默认空闲这么久就关掉（可通过 `IPHONE_CONTROL_HID_IDLE_SECS` 调整）。它持有屏幕媒体流，开着时 iOS
 /// 当作屏幕被远程查看：不会自动锁屏，还会弹「viewed remotely」通知。30 秒会和 AI 看图思考间隔（40–80 秒）撞车，
@@ -176,9 +172,8 @@ impl Daemon {
                         self.publish(g);
                         if sleeping {
                             // Network advertisements can vanish briefly during sleep. Keep the paired
-                            // tunnel and WDA session until the endpoint changes or the grace period ends.
+                            // tunnel until the endpoint changes or the grace period ends.
                             close_hid(g).await;
-                            self.mjpeg_route.send_modify(|_| {});
                             g.cache.reset();
                         } else {
                             self.forget_device(g).await;
@@ -222,25 +217,14 @@ impl Daemon {
 
     /// Returns the rotation actually observed in this sample and whether the published view changed.
     pub(crate) async fn sample_display(&self, g: &mut Inner, gesture_start: bool) -> (Option<Rotation>, bool) {
-        let previous = g.dev.display.as_ref().map(|v| v.rotation);
-        let device = g.conn.device().cloned();
-        // an old size is measured again only while nobody acts: on an iPad mini 5 that takes WDA 0.95 s
-        let refresh = !gesture_start && !self.acting_now(ACTION_QUIET);
-        let wda = match self.route(g) {
-            Route::Wda { client: w, .. } => w,
+        match self.route(g) {
             // 原生控制：方向问 SpringBoard（lockdown 服务），尺寸是读界面时记下的（竖放）
             Route::Native => {
                 let rotation = self.native_rotation(g).await;
                 return self.record_native_display(g, rotation, gesture_start).await;
             }
             Route::Hid | Route::Unavailable => return (None, self.update_display(g, None).await),
-        };
-        let (size, rotation) = Box::pin(
-            wda.display_sample(previous, refresh, async { device?.interface_rotation().await.ok().flatten() }),
-        )
-        .await;
-        let changed = self.record_display_sample(g, size, rotation, gesture_start, RotationSource::Wda).await;
-        (rotation, changed)
+        }
     }
 
     pub(crate) async fn offline(&self, g: &mut Inner) {
@@ -496,28 +480,18 @@ impl Daemon {
 }
 
 /// 手机重启后开发者镜像可能掉了：没挂就挂上（返回挂上的版本），已挂载时只是一次查询。
-/// 错误带上「是不是挂载这一步」（才可能是缓存坏了）。`legacy`: iOS 17–18 (see [`ictl_device::ddi::legacy`]), `cache` is that
-/// image's cache; cryptexd isn't asked on that path
+/// 错误带上「是不是挂载这一步」（才可能是缓存坏了）。`cache` is the image taken from Xcode, unless `user_dir` names
+/// another
 async fn ensure_ddi(
-    device: &Device,
     t: &mut Tunnel,
-    legacy: bool,
     cache: &std::path::Path,
     user_dir: Option<&std::path::Path>,
 ) -> Result<Option<String>, (DeviceError, bool)> {
-    if legacy {
-        if device.legacy_ddi_mounted().await.map_err(|e| (e, false))? {
-            return Ok(None);
-        }
-    } else if t.ddi_mounted().await.map_err(|e| (e, false))?.is_some() {
+    if t.ddi_mounted().await.map_err(|e| (e, false))?.is_some() {
         return Ok(None);
     }
-    let files = ictl_device::ddi::files_for(legacy);
-    let dir = ictl_device::ddi::require_complete(user_dir.unwrap_or(cache), files).map_err(|e| (e, false))?;
-    if legacy {
-        device.mount_legacy_ddi(&dir).await.map_err(|e| (e, true))?;
-        return Ok(Some("personalized".to_owned()));
-    }
+    let dir = ictl_device::ddi::require_complete(user_dir.unwrap_or(cache), &ictl_device::ddi::FILES)
+        .map_err(|e| (e, false))?;
     Ok(Some(t.mount_ddi(&dir).await.map_err(|e| (e, true))?))
 }
 
@@ -538,7 +512,7 @@ mod connection_tests {
             panic!("fresh lease")
         };
         d.took(&mut g, lease);
-        g.conn.set_device_for_test(Some(Device::from_endpoint(&wifi)));
+        g.conn.set_device_for_test(Some(ictl_device::Device::from_endpoint(&wifi)));
         g.conn.info =
             Some(ictl_device::DeviceInfo { udid: "A".into(), product_version: "27".into(), ..Default::default() });
         g.conn.infos.entry("A".into()).or_default().value = g.conn.info.clone();

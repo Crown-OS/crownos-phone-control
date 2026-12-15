@@ -70,39 +70,6 @@ async fn read_stream_reply<R: tokio::io::AsyncRead + Unpin>(
     })
 }
 
-async fn open_buffered_stream(
-    socket: &std::path::Path,
-    req: &Request,
-    expect_udid: Option<&str>,
-    timeout_msg: &'static str,
-) -> std::io::Result<Result<tokio::io::BufReader<tokio::net::UnixStream>, String>> {
-    use tokio::io::{AsyncWriteExt, BufReader};
-    let mut stream = BufReader::new(connect(socket).await?);
-    let line = stream_request_line(req, expect_udid, false)?;
-    stream.get_mut().write_all(line.as_bytes()).await?;
-    Ok(read_stream_reply(&mut stream, timeout_msg).await?.map(|()| stream))
-}
-
-/// Opens a [`Request::MjpegStream`] for `expect_udid` (the device the page shows): `Ok(Ok(stream))` reads WDA's MJPEG
-/// answer from its first byte (buffered past the daemon's line); closing it ends the stream. `Ok(Err(why))` when the
-/// daemon can't, `Err` when it can't be reached
-pub async fn open_mjpeg_stream(
-    socket: &std::path::Path,
-    expect_udid: Option<&str>,
-) -> std::io::Result<Result<tokio::io::BufReader<tokio::net::UnixStream>, String>> {
-    open_buffered_stream(socket, &Request::MjpegStream, expect_udid, "MJPEG stream: no answer").await
-}
-
-/// Opens a [`Request::WdaForward`] to WDA's port on `udid`, which the daemon must be controlling: `Ok(Ok(..))` with
-/// the connection (bytes both ways from here on; buffered, as the answer line was read off it), `Ok(Err(why))` when the
-/// daemon won't, `Err` when it can't be reached
-pub async fn open_wda_forward(
-    socket: &std::path::Path,
-    udid: &str,
-) -> std::io::Result<Result<tokio::io::BufReader<tokio::net::UnixStream>, String>> {
-    open_buffered_stream(socket, &Request::WdaForward { udid: udid.to_owned() }, None, "WDA forward: no answer").await
-}
-
 /// Opens a [`Request::ScreenStream`]: `Ok(Ok(..))` with the reading half (buffered: it may already hold the first
 /// messages) and the writing half, `Ok(Err(why))` when the daemon can't stream, `Err` when it can't be reached
 pub async fn open_screen_stream(
@@ -324,8 +291,8 @@ pub async fn exchange_on_endpoint(
 /// Localized message when the daemon fails to answer a control request within `timeout`.
 pub fn no_answer_text(timeout: std::time::Duration) -> String {
     ictl_l10n::trf!(
-        "守护进程 {} 秒内没有应答（可能正忙，例如正在启动 WDA 或重签）",
-        "The daemon didn't answer within {} seconds (it may be busy, for example starting WDA or re-signing)",
+        "守护进程 {} 秒内没有应答（可能正忙，例如正在挂载开发者镜像）",
+        "The daemon didn't answer within {} seconds (it may be busy, for example mounting the developer disk image)",
         timeout.as_secs()
     )
 }
@@ -474,47 +441,12 @@ mod tests {
             reply.push_str("FRAME1");
             conn.get_mut().write_all(reply.as_bytes()).await.unwrap();
             drop(conn);
-
-            // 2. MjpegStream: return daemon error.
-            let (conn, _) = listener.accept().await.unwrap();
-            let mut conn = BufReader::new(conn);
-            req_line.clear();
-            conn.read_line(&mut req_line).await.unwrap();
-            let req: serde_json::Value = serde_json::from_str(&req_line).unwrap();
-            assert_eq!(req["op"], "mjpeg_stream");
-            assert_eq!(req[EXPECT_UDID], "PHONE-2");
-            let mut reply = serde_json::to_string(&Response::error("no mjpeg")).unwrap();
-            reply.push('\n');
-            conn.get_mut().write_all(reply.as_bytes()).await.unwrap();
-            drop(conn);
-
-            // 3. WdaForward: send streaming reply + immediate payload bytes.
-            let (conn, _) = listener.accept().await.unwrap();
-            let mut conn = BufReader::new(conn);
-            req_line.clear();
-            conn.read_line(&mut req_line).await.unwrap();
-            let req: serde_json::Value = serde_json::from_str(&req_line).unwrap();
-            assert_eq!(req["op"], "wda_forward");
-            assert_eq!(req["udid"], "PHONE-3");
-            assert!(req.get(EXPECT_UDID).is_none());
-            let mut reply = serde_json::to_string(&Response::text("ok")).unwrap();
-            reply.push('\n');
-            reply.push_str("HTTP/1.1 200 OK");
-            conn.get_mut().write_all(reply.as_bytes()).await.unwrap();
         });
 
         let (mut sr, _sw) = open_screen_stream(&sock, Some("PHONE-1"), true).await.unwrap().unwrap();
         let mut payload = Vec::new();
         sr.read_to_end(&mut payload).await.unwrap();
         assert_eq!(payload, b"FRAME1", "screen stream must preserve bytes buffered past the first reply line");
-
-        let err = open_mjpeg_stream(&sock, Some("PHONE-2")).await.unwrap().unwrap_err();
-        assert_eq!(err, "no mjpeg");
-
-        let mut fwd = open_wda_forward(&sock, "PHONE-3").await.unwrap().unwrap();
-        let mut fwd_bytes = Vec::new();
-        fwd.read_to_end(&mut fwd_bytes).await.unwrap();
-        assert_eq!(fwd_bytes, b"HTTP/1.1 200 OK");
 
         server.await.unwrap();
     }

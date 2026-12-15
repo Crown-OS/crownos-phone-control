@@ -28,8 +28,8 @@ where
     }
 }
 
-/// The phone's part of the guide: connect, pair, Developer Mode, Apple ID, sign and install WDA, wait for WDA.
-/// Needs the daemon running ([`crate::guide`] starts it first)
+/// The phone's part of the guide: connect, pair, Developer Mode, then wait until the daemon has the phone ready
+/// (pairing again when the phone doesn't answer). Needs the daemon running ([`crate::guide`] starts it first)
 pub(crate) async fn device_setup(cli: &Cli) -> anyhow::Result<String> {
     use ictl_device::Device;
     let socket = &cli.socket;
@@ -48,7 +48,7 @@ pub(crate) async fn device_setup(cli: &Cli) -> anyhow::Result<String> {
             )
         );
     }
-    // 和守护进程控制同一台：第 5 步的签名安装是守护进程对它正在控制的那台做的
+    // 和守护进程控制同一台：第 4 步等的是守护进程正在控制的那台
     let target = target_device(socket, &cli.data_dir, None).await?;
     let udid = Some(target.udid.clone());
     let device = Device::find(udid.as_deref()).await?;
@@ -58,27 +58,7 @@ pub(crate) async fn device_setup(cli: &Cli) -> anyhow::Result<String> {
     if setup_step(socket, &cli.data_dir, &device.udid, SetupStepKind::PairStatus).await? == "paired" {
         println!("{}", ictl_l10n::tr!("  已配对", "  Already paired"));
     } else {
-        println!(
-            "{}",
-            ictl_l10n::tr!(
-                "  手机上会弹出「要信任此电脑吗?」:点「信任」,再输入锁屏密码。",
-                "  The phone shows “Trust This Computer?”: tap “Trust” and enter the passcode."
-            )
-        );
-        let ok = wait_until(Duration::from_secs(300), Duration::from_secs(5), || async {
-            match setup_step(socket, &cli.data_dir, &device.udid, SetupStepKind::Pair).await {
-                Ok(done) => done == "paired",
-                Err(e) => {
-                    eprintln!("  {e}");
-                    false
-                }
-            }
-        })
-        .await;
-        if !ok {
-            bail!("{}", ictl_l10n::tr!("5 分钟内没完成配对", "Pairing not completed within 5 minutes"));
-        }
-        println!("{}", ictl_l10n::tr!("  配对成功", "  Paired"));
+        pair(socket, &cli.data_dir, &device.udid).await?;
     }
 
     println!("{}", ictl_l10n::tr!("[3/4] 开发者模式", "[3/4] Developer Mode"));
@@ -124,8 +104,34 @@ pub(crate) async fn device_setup(cli: &Cli) -> anyhow::Result<String> {
             )
         );
     }
-    native_setup(socket, &device.udid).await?;
+    native_setup(socket, &cli.data_dir, &device.udid).await?;
     Ok(device.udid)
+}
+
+/// Pairs the phone (again, when it has a pairing that no longer works): the phone asks whether to trust this computer
+async fn pair(socket: &Path, data_dir: &Path, udid: &str) -> anyhow::Result<()> {
+    println!(
+        "{}",
+        ictl_l10n::tr!(
+            "  手机上会弹出「要信任此电脑吗?」:点「信任」,再输入锁屏密码。",
+            "  The phone shows “Trust This Computer?”: tap “Trust” and enter the passcode."
+        )
+    );
+    let ok = wait_until(Duration::from_secs(300), Duration::from_secs(5), || async {
+        match setup_step(socket, data_dir, udid, SetupStepKind::Pair).await {
+            Ok(done) => done == "paired",
+            Err(e) => {
+                eprintln!("  {e}");
+                false
+            }
+        }
+    })
+    .await;
+    if !ok {
+        bail!("{}", ictl_l10n::tr!("5 分钟内没完成配对", "Pairing not completed within 5 minutes"));
+    }
+    println!("{}", ictl_l10n::tr!("  配对成功", "  Paired"));
+    Ok(())
 }
 
 /// Returns whether snapshot `s` belongs to `udid` (matched case-insensitively, or with no device UDID populated yet).
@@ -138,9 +144,33 @@ fn snapshot_ready_for(s: &ictl_daemon::Snapshot, udid: &str) -> bool {
     s.state == ictl_daemon::machine::DeviceState::Ready && snapshot_device_is(s, udid)
 }
 
-/// Polls the daemon snapshot until `udid` reaches `DeviceState::Ready` or `timeout` elapses.
-async fn wait_device_ready(socket: &Path, udid: &str, timeout: Duration, every: Duration) -> bool {
-    wait_until(timeout, every, || async { snapshot(socket).await.is_ok_and(|s| snapshot_ready_for(&s, udid)) }).await
+/// How waiting for the phone to get ready ended ([`wait_device_ready`])
+#[derive(Debug, PartialEq)]
+enum Wait {
+    Ready,
+    /// The daemon says the phone keeps not answering the developer services: it has to be paired again
+    Repair,
+    TimedOut,
+}
+
+/// Polls the daemon snapshot until `udid` reaches `DeviceState::Ready`, the daemon asks for pairing again, or
+/// `timeout` elapses.
+async fn wait_device_ready(socket: &Path, udid: &str, timeout: Duration, every: Duration) -> Wait {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if let Ok(s) = snapshot(socket).await {
+            if snapshot_ready_for(&s, udid) {
+                return Wait::Ready;
+            }
+            if s.repair_pairing && snapshot_device_is(&s, udid) {
+                return Wait::Repair;
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Wait::TimedOut;
+        }
+        tokio::time::sleep(every).await;
+    }
 }
 
 /// A step of the phone's setup, done by the instance that holds the phone (docs/dev/multi-instance-plan.md 4.5): the
@@ -180,9 +210,9 @@ async fn setup_step(socket: &Path, data_dir: &Path, udid: &str, step: SetupStepK
     })
 }
 
-/// The last steps of [`device_setup`] for a phone driven natively: no Apple ID, no signing, the daemon only mounts
-/// the developer disk image and connects to the accessibility service
-async fn native_setup(socket: &Path, udid: &str) -> anyhow::Result<()> {
+/// The last step of [`device_setup`]: the daemon mounts the developer disk image and connects to the accessibility
+/// service. When the phone keeps not answering, it is paired again (asked first), at most twice
+async fn native_setup(socket: &Path, data_dir: &Path, udid: &str) -> anyhow::Result<()> {
     println!(
         "{}",
         ictl_l10n::tr!(
@@ -190,19 +220,36 @@ async fn native_setup(socket: &Path, udid: &str) -> anyhow::Result<()> {
             "[4/4] Waiting for the phone to get ready (mounting the developer disk image, connecting to the accessibility service; keep the phone unlocked)"
         )
     );
-    let ready = wait_device_ready(socket, udid, Duration::from_secs(300), Duration::from_secs(3)).await;
-    println!(
-        "  {}",
-        if ready {
-            ictl_l10n::tr!("就绪（原生控制）", "Ready (native control)")
-        } else {
-            ictl_l10n::tr!(
-                "5 分钟内没准备好，运行 iphone-control doctor 看看卡在哪",
-                "Not ready within 5 minutes; run iphone-control doctor to see where it is stuck"
-            )
+    let mut repairs = 0;
+    loop {
+        match wait_device_ready(socket, udid, Duration::from_secs(300), Duration::from_secs(3)).await {
+            Wait::Ready => {
+                println!("  {}", ictl_l10n::tr!("就绪（原生控制）", "Ready (native control)"));
+                println!("\n⚠️  {}", ictl_device::ddi::xcode_eula_notice());
+                return Ok(());
+            }
+            Wait::Repair if repairs < 2 => {
+                repairs += 1;
+                println!("  {}", ictl_daemon::core::repair_pairing_hint());
+                let answer =
+                    crate::account::read_line(ictl_l10n::tr!("  现在重新配对？[Y/n] ", "  Pair it again now? [Y/n] "))?;
+                if answer.trim().eq_ignore_ascii_case("n") {
+                    return Ok(());
+                }
+                pair(socket, data_dir, udid).await?;
+            }
+            Wait::Repair | Wait::TimedOut => {
+                println!(
+                    "  {}",
+                    ictl_l10n::tr!(
+                        "还没准备好，运行 iphone-control doctor 看看卡在哪",
+                        "Not ready yet; run iphone-control doctor to see where it is stuck"
+                    )
+                );
+                return Ok(());
+            }
         }
-    );
-    Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -1098,7 +1098,6 @@ dependencies = [
  "ictl-ui",
  "ictl-unlock",
  "ictl-video",
- "ictl-wda",
  "ictl-webinspector",
  "libc",
  "reqwest",
@@ -1280,7 +1279,6 @@ dependencies = [
 name = "ictl-video"
 version = "0.5.1"
 dependencies = [
- "anyhow",
  "ictl-fs",
  "ictl-l10n",
  "ictl-protocol",
@@ -1325,25 +1323,6 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tracing",
-]
-
-[[package]]
-name = "ictl-wda"
-version = "0.5.1"
-dependencies = [
- "base64 0.23.1",
- "ictl-device",
- "ictl-l10n",
- "ictl-ui",
- "ictl-unlock",
- "idevice",
- "plist",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -1451,7 +1430,7 @@ checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 [[package]]
 name = "idevice"
 version = "0.1.68"
-source = "git+https://github.com/Derrors/idevice?tag=v0.1.68-9#fb9a4d7b03049ed70e9e5891744d6939a13b5e8f"
+source = "git+https://github.com/Crown-OS/crownos-idevice?tag=v0.1.68-9-crownos1#66c3800c9e50c4ada36eaa4c5492cc36c15bfff4"
 dependencies = [
  "async-stream",
  "async_zip",
@@ -1560,7 +1539,6 @@ dependencies = [
  "ictl-mcp",
  "ictl-update",
  "ictl-viewer",
- "ictl-wda",
  "libc",
  "reqwest",
  "rustls",

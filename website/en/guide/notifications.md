@@ -1,21 +1,15 @@
 ---
-description: "Configure Telegram or Bark alerts for offline devices, post-reboot unlock prompts, WebDriverAgent re-sign failures, and daemon restarts."
+description: "Configure Telegram or Bark alerts for offline devices, Wi-Fi identity problems, auto-unlock stops, and daemon restarts."
 ---
 
 # Notifications
 
 The daemon notifies you when the phone needs attention, through whichever channels are configured.
 
-The notifications below about re-signing, the Apple ID, the signing certificate and WDA only come for devices on WDA; native control on iOS 27 and later has none of them.
-
 ## When
 
 | Event | Applies to | Dedup / cooldown | Recovery alert | What to do |
 |---|---|---|---|---|
-| **Re-signing failed** (`resign`) | WDA only | Once per 20 h | — | Check the error in `status`; run `login` if the session expired |
-| **Apple ID session expired** (`session`, checked daily; transient network/Anisette glitches retry automatically and recheck in 1 h without alerting) | WDA only | Once per 20 h | — | Run `iphone-control login` |
-| **Passcode needed after reboot** (`pin`, Enable UI Automation) | WDA only | Once until recovered | ✅ WDA recovered (`pin-recovered`) | Enter the passcode on the phone |
-| **Signing certificate replaced** (`cert`, new cert created or old one revoked) | WDA only | Every time | — | Local devices auto re-sign when WDA refuses to start; re-sign on other machines or sideloading tools ([FAQ](../troubleshoot/faq#cert)) |
 | **Auto-unlock disabled** (`unlock`) | All | Once per device (it isn't tried there again until `unlock-reset`) | — | Unlock manually and verify the passcode ([Auto-unlock](./auto-unlock)) |
 | **Wi-Fi connection blocked** (`wifi-identity`) | Wi-Fi | Once until re-paired / re-enrolled over USB | — | The wireless TLS public key or handshake signature did not match the pairing record, so Wi-Fi access for this device was blocked; check the LAN, then re-pair over USB and run `wifi on` again |
 | **Phone offline** (`offline`, default 10 min; Wi-Fi offline also uses `offline`, with Wi-Fi-specific wording) | All | Once until back online | ✅ Back online (`online`) | USB: check cable, charging limit and host; Wi-Fi: the phone may be asleep or off the network — wake it or reconnect USB |
@@ -47,7 +41,7 @@ TG_CHAT_ID=your-chat-id
 
 ```bash
 iphone-control notify-test           # one per event type, titled "[test]" (or "[测试]" in Chinese)
-iphone-control notify-test offline   # one type: resign / session / pin / pin-recovered / unlock / offline / online / cert / daemon
+iphone-control notify-test offline   # one type: unlock / offline / online / daemon
 ```
 
 ::: info No notification if the daemon isn't restarted or the host is down

@@ -1,5 +1,5 @@
 ---
-description: What is iphone-control? A single Rust binary MCP server for controlling real iPhones and iPads over USB or Wi-Fi from Linux or macOS — native on iOS 27+, auto-resigning WDA on iOS 17–26.
+description: What is iphone-control? A single Rust binary MCP server for controlling real iPhones and iPads over USB or Wi-Fi from Linux or macOS — native control on iOS 27 and later.
 ---
 
 # What is iphone-control?
@@ -19,33 +19,33 @@ The core is device control: a long-running daemon owns the phone and keeps servi
 
 ## How it works
 
-![Architecture: AI clients use iphone-control mcp over stdio, and the optional control page serves browsers and remote agents over HTTPS; both talk to the daemon over a Unix socket. The daemon is the core: it drives the iPhone or iPad over USB or Wi-Fi, natively on iOS 27 and later and through WebDriverAgent on iOS 17–26, and keeps running with the control page closed](/architecture-light.svg){.light-only}
-![Architecture: AI clients use iphone-control mcp over stdio, and the optional control page serves browsers and remote agents over HTTPS; both talk to the daemon over a Unix socket. The daemon is the core: it drives the iPhone or iPad over USB or Wi-Fi, natively on iOS 27 and later and through WebDriverAgent on iOS 17–26, and keeps running with the control page closed](/architecture-dark.svg){.dark-only}
+![Architecture: AI clients use iphone-control mcp over stdio, and the optional control page serves browsers and remote agents over HTTPS; both talk to the daemon over a Unix socket. The daemon is the core: it drives the iPhone or iPad over USB or Wi-Fi, natively on iOS 27 and later, and keeps running with the control page closed](/architecture-light.svg){.light-only}
+![Architecture: AI clients use iphone-control mcp over stdio, and the optional control page serves browsers and remote agents over HTTPS; both talk to the daemon over a Unix socket. The daemon is the core: it drives the iPhone or iPad over USB or Wi-Fi, natively on iOS 27 and later, and keeps running with the control page closed](/architecture-dark.svg){.dark-only}
 
-- A **daemon** runs all the time and owns the phone: it pairs, mounts the Developer Disk Image, opens a tunnel, and picks the right control route by iOS version; USB plug and unplug events wake it immediately via `usbmuxd`, and once Wi-Fi control is authorized it discovers and keeps wireless devices alive on Linux too.
+- A **daemon** runs all the time and owns the phone: it pairs, mounts the Developer Disk Image, opens a tunnel, and controls it natively; USB plug and unplug events wake it immediately via `usbmuxd`, and once Wi-Fi control is authorized it discovers and keeps wireless devices alive on Linux too.
 - The **MCP server** is started by the AI client on demand as a thin client that forwards tool calls to the daemon.
 
-### Comparing the two control routes
+### Native control
 
-| | iOS 27 and later: Native control (default, recommended) | iOS 17–26: WebDriverAgent |
-|---|---|---|
-| Installed on phone | **Nothing** — uses system accessibility, HID and CoreDevice directly | Signed [WebDriverAgent](https://github.com/appium/WebDriverAgent) installed on the phone |
-| Apple ID & signing | **None** | Free Apple ID; auto re-signed before the 7-day profile expires |
-| After a phone reboot | Unlock once by hand (BFU) | BFU unlock + one passcode prompt for UI Automation |
-| Time to ready | A few seconds to ~30 s | 10–60 s on cold start; seconds when re-attaching background WDA |
-| Control page video | Phone's hardware HEVC (~60 fps, zero host encoding) | WDA MJPEG → host H.264 (no ffmpeg needed on macOS) |
-| Switching routes | Set `ICTL_IOS_BACKEND=wda` to fall back to WDA (with HID fallback while WDA restarts) | Always uses WDA, actively maintained |
+| | |
+|---|---|
+| Installed on phone | **Nothing** — uses system accessibility, HID and CoreDevice directly |
+| Apple ID & signing | **None** |
+| After a phone reboot | Unlock once by hand (BFU) |
+| Time to ready | A few seconds to ~30 s |
+| Control page video | Phone's hardware HEVC (~60 fps, zero host encoding) |
+| Developer Disk Image | From your own Xcode. **Please verify the Xcode license (EULA) for your specific use case.** |
 
 ## Compatibility
 
 | | |
 |---|---|
 | Host | Linux, x86_64 or arm64: one-command install, Homebrew or a .deb (Debian 12+, Ubuntu 22.04+), with the system usbmuxd; or build from source with Rust 1.89+<br>macOS 11+, Apple Silicon or Intel (Intel packages from 0.2.14): one-command install or Homebrew, or build from source, see [macOS](../deploy/macos)<br>No Windows |
-| Phone | iPhone or iPad, iOS 17 or later. **iOS 27 or later recommended** (native control); iOS 17–26 through WebDriverAgent |
-| Verified on | iPhone 18 Pro Max, iOS 27.2.1, native control / WDA / Wi-Fi (macOS Darwin 27.2.0 / Apple Silicon, 2026-12)<br>iPhone 15 Pro Max, iOS 27.2.1, native control (Linux)<br>iPhone 15 Pro Max, iOS 27.0.1, WDA (Linux, macOS)<br>iPhone 12 mini, iOS 26.4.1 (Linux)<br>iPad mini 5, iOS 26.6.1 / 26.7.3 (Linux) |
-| Account | None on iOS 27 and later (native control); on iOS 26 and earlier a free Apple ID, a dedicated one recommended |
+| Phone | iPhone or iPad, **iOS 27 or later** |
+| Verified on | iPhone 18 Pro Max, iOS 27.2.1, native control / Wi-Fi (macOS Darwin 27.2.0 / Apple Silicon, 2026-12)<br>iPhone 15 Pro Max, iOS 27.2.1, native control (Linux)<br>iPhone18,5, iOS 27.3, native control over USB and Wi-Fi (CrownOS, Asahi Linux on Apple Silicon) |
+| Account | None. The Developer Disk Image comes from your own Xcode: **Please verify the Xcode license (EULA) for your specific use case.** |
 
-Other models and iOS versions should work but are untested — [reports](https://github.com/Derrors/iphone-control/issues) are welcome.
+Other models should work but are untested — [reports](https://github.com/Crown-OS/crownos-phone-control/issues) are welcome.
 
 ::: tip Output language
 The CLI, `doctor` output and MCP tool results follow your system locale (`zh*` for Simplified Chinese, otherwise English); set `IPHONE_CONTROL_LANG=en` or `zh` to override, see [Configuration](./configuration).
@@ -55,17 +55,16 @@ The CLI, `doctor` output and MCP tool results follow your system locale (`zh*` f
 
 **Things you do on the phone**
 
-- It does not bypass any iOS security: trusting the computer and enabling Developer Mode each need you on the phone once; with WDA, so do trusting the developer certificate and enabling UI automation.
-- After the phone reboots, the first unlock (BFU) always needs a person; iOS requires this. With WDA, the passcode is also entered once more to allow UI automation.
+- It does not bypass any iOS security: trusting the computer and enabling Developer Mode each need you on the phone once.
+- After the phone reboots, the first unlock (BFU) always needs a person; iOS requires this.
 
 **Usage**
 
 - One daemon controls one iPhone or iPad at a time (see [Several devices](./multi-device)); to drive several devices concurrently, create a [named instance](./instances) for each device. Don't run two copies of iphone-control, or other usbmuxd-based tools, against the same device.
 - Games, maps and video have no element tree; agents work from screenshots and coordinates there.
 - Native control (iOS 27 and later): rows off the screen aren't listed, so a long list has to be scrolled to them first; text is always pasted, and the daemon taps *Allow Paste* itself and puts the pasteboard back afterwards.
-- On iOS 26 and earlier everything goes through WebDriverAgent, with no HID fallback, and actions fail while it restarts.
-- With WDA: free Apple ID profiles last 7 days. Re-signing is automatic, but an expired Apple ID session needs `login`.
-- With WDA, Apple ID logins use a public third-party anisette server by default; set `ICTL_ANISETTE_URL` to use your own, see [Configuration](./configuration).
+- Only iOS 27 and later can be controlled.
+- Mounting the developer disk image asks Apple's signing server (TSS) for a ticket for your phone; Apple can refuse it.
 
 **macOS**
 

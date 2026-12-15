@@ -7,7 +7,7 @@ description: "Tracking down a 40 ms per-request stall in a Rust userspace TCP-ov
 
 [iphone-control](https://github.com/Derrors/iphone-control) is a single-binary Rust daemon that controls physical iPhones and iPads over USB or Wi-Fi from Linux and macOS, with no Xcode and no jailbreak. While adding Wi-Fi support on Linux, I noticed every request was taking about 40 ms longer than it should.
 
-Some numbers first. On my LAN, the round-trip time from a wired Linux host to the iPhone is about 2.9 ms. Over USB, one query through the iOS 17+ CoreDevice tunnel takes 1.0–2.9 ms. Over Wi-Fi, the same query had a P50 of 52–57 ms, roughly 18 times the RTT.
+Some numbers first. On my LAN, the round-trip time from a wired Linux host to the iPhone is about 2.9 ms. Over USB, one query through the CoreDevice tunnel takes 1.0–2.9 ms. Over Wi-Fi, the same query had a P50 of 52–57 ms, roughly 18 times the RTT.
 
 Something else didn't add up. An earlier benchmark alternated tunnel queries with direct `lockdownd` queries outside the tunnel, and direct `lockdownd` took 6.5 ms. When I ran direct `lockdownd` back-to-back on its own, its P50 went up to 48.6 ms as well.
 
@@ -15,7 +15,7 @@ This post covers how I traced the stall to a specific TLS record and byte count 
 
 ## The stack: TCP inside TLS inside TCP
 
-Since iOS 17, developer and CoreDevice services (accessibility tree, HID touch and key input, screen capture, app launch and termination) go through an encrypted userspace IPv6 tunnel:
+Developer and CoreDevice services (accessibility tree, HID touch and key input, screen capture, app launch and termination) go through an encrypted userspace IPv6 tunnel:
 
 ```text
 Application protocol (plist / RemoteXPC / DTX)

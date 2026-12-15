@@ -1,10 +1,10 @@
 ---
-description: Real-world use cases, ready-to-try AI prompts, and an objective comparison of iphone-control vs Appium/WDA, macOS iPhone Mirroring tools, and Xcode Simulator.
+description: Real-world use cases, ready-to-try AI prompts, and an objective comparison of iphone-control vs Appium, macOS iPhone Mirroring tools, and Xcode Simulator.
 ---
 
 # Use Cases & Comparison
 
-Once installed, iphone-control covers four common workflows on Linux or macOS from a single Rust binary — over USB or Wi-Fi, with nothing installed on the phone and no Apple ID required on iOS 27 and later.
+Once installed, iphone-control covers four common workflows on Linux or macOS from a single Rust binary — over USB or Wi-Fi, for iOS 27 and later, with nothing installed on the phone and no Apple ID.
 
 ## Common Setups
 
@@ -23,7 +23,7 @@ Let your coding agent interact with a physical iPhone or iPad for apps that have
 
 No Mac required. Plug a spare iPhone or iPad into a home Linux server, Raspberry Pi, or NAS:
 
-- The daemon runs as a `systemd` user service and recovers automatically from cable replugs, USB/Wi-Fi handoffs, device reboots, and stuck `axauditd` or WebDriverAgent processes.
+- The daemon runs as a `systemd` user service and recovers automatically from cable replugs, USB/Wi-Fi handoffs, device reboots, and a stuck `axauditd`.
 - Optionally run `iphone-control viewer --lan` for an HTTPS control page and remote HTTP MCP (`/mcp`) protected by login tokens (including read-only tokens via `viewer token add`).
 - Enable [Telegram or Bark notifications](./notifications) to get alerted when the device goes offline, needs a post-reboot unlock, or hits an abnormal restart.
 
@@ -43,7 +43,7 @@ iphone-control instance add phone2 --device <UDID>
 iphone-control --instance phone2 mcp-config
 ```
 
-Each instance gets its own daemon, control socket, viewer port, and task state while sharing signing credentials and viewer login setup.
+Each instance gets its own daemon, control socket, viewer port, and task state while sharing passcodes and viewer login setup.
 
 ## Prompts You Can Try Right Away
 
@@ -60,13 +60,13 @@ Paste any of these into Claude Code, Codex, or Cursor once `iphone-control` is r
 | Capability | **iphone-control** | Appium / Xcode WDA | macOS iPhone Mirroring tools | Xcode Simulator / `devicectl` |
 | --- | --- | --- | --- | --- |
 | **Runs on Linux** | Yes (x86_64 & arm64) | Needs macOS to build/sign WDA | No (macOS Sequoia only) | No (macOS + Xcode) |
-| **No Xcode / paid Apple Dev account** | Yes | Needs Xcode for WDA signing | Yes | No |
-| **Zero app / Apple ID on phone** | **Yes on iOS 27+** (auto-resigning WDA on iOS 17–26) | No (installs WDA) | Yes | Simulator / Xcode runner |
+| **No paid Apple Dev account, nothing to sign** | Yes | Needs Xcode for WDA signing | Yes | No |
+| **Zero app / Apple ID on phone** | **Yes** (iOS 27 and later) | No (installs WDA) | Yes | Simulator / Xcode runner |
 | **Real device over USB & Wi-Fi** | **Yes** (Linux self-discovers Wi-Fi) | Mostly USB / manual setup | Wi-Fi via Continuity | USB / local network |
 | **Parallel multi-device** | **Yes** (`instance add` per device) | Heavy per-device WDA setup | Single active mirroring window | Multiple simulators / Xcode |
 | **Built for AI agents** | `then` readback, `batch`, `scroll_collect`, Agent Skill | General WebDriver protocol | Pixel screenshots + host events | Build/debug toolchain, not general app UI |
 | **Live video & mid-run steering** | **~60 fps viewer + `task say` + approval gates** | No built-in viewer / steering | Occupies desktop focus | No |
-| **Unattended self-recovery** | Recovers from replugs, reboots & stuck WDA/axauditd | Manual restart | Stops when host sleeps/switches | Manual |
+| **Unattended self-recovery** | Recovers from replugs, reboots & a stuck axauditd | Manual restart | Stops when host sleeps/switches | Manual |
 
 ::: tip When another tool is a better fit
 - If you only need **Swift/UIKit compilation and simulator unit tests**, Apple's Xcode toolchain is the right choice.

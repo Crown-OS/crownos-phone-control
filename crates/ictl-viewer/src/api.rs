@@ -194,7 +194,7 @@ async fn resolve_target_udid(ctx: &Ctx, expected_udid: Option<&str>) -> Result<O
     Ok(snap.device.map(|d| d.udid))
 }
 
-/// `{ wda_ready, locked, foreground, foreground_id, width, height, route }`
+/// `{ locked, foreground, foreground_id, width, height, route }`
 pub(super) async fn status(ctx: &Arc<Ctx>, expected_udid: Option<&str>) -> Result<Value, String> {
     // Determine target device first so `Request::Status` is bound to the exact same UDID used for `route` and `app_name`.
     let snap = crate::daemon_snapshot(&ctx.socket).await.map_err(|e| e.to_string())?;
@@ -261,16 +261,15 @@ pub(super) async fn sample_status_localized(
 
 pub(super) fn status_json(s: &protocol::StatusData, hid: bool) -> Value {
     json!({
-        "wda_ready": s.wda_ready,
         "locked": s.locked,
         "possibly_locked": s.possibly_locked,
         "foreground_id": s.foreground,
         "foreground": s.foreground,
         "width": s.width,
         "height": s.height,
-        // without WDA, screenshots, taps and keys go over CoreDevice HID (iOS 27 and later); otherwise nothing works
-        // driven natively (iOS 27 and later): no WDA at all, by design
-        "route": if s.native { "native" } else if s.wda_ready { "wda" } else if hid { "hid" } else { "none" },
+        // driven natively (iOS 27 and later); before the accessibility service is up, screenshots, taps and keys go
+        // over CoreDevice HID; otherwise nothing works
+        "route": if s.native { "native" } else if hid { "hid" } else { "none" },
     })
 }
 

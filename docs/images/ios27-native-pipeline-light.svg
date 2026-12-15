@@ -33,7 +33,7 @@
       .frame { font-size: 15px; fill: #59636e; }
     </style>
   </defs>
-  <text x="28" y="38" class="h1">iOS 27+ 原生控制原理：五条系统通道替代 WDA</text>
+  <text x="28" y="38" class="h1">iOS 27+ 原生控制原理：五条系统通道</text>
   <text x="28" y="62" class="sub">手机端零安装、无需 Apple ID 与 7 天签名；通过 CoreDeviceProxy 用户态隧道与 Lockdown 复用统一元素树与自动解锁</text>
   <rect x="24" y="88" width="252" height="392" rx="16" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
   <text x="44" y="120" style="font-size:18px;font-weight:700;fill:#0e7490">ictl-daemon</text>
@@ -99,5 +99,5 @@
   <line x1="436" y1="448.0" x2="474" y2="448.0" stroke="#59636e" stroke-width="2" marker-end="url(#arrow)"/>
   <rect x="24" y="496" width="1152" height="64" rx="12" fill="#ecfdf5" stroke="#16a34a" stroke-width="1.5"/>
   <text x="44" y="522" style="font-size:14px;font-weight:700;fill:#15803d">对上层 18 + 6 个 MCP 工具 100% 透明兼容（差异极小）</text>
-  <text x="44" y="546" style="font-size:12px;fill:#1f2328">• 省去 Apple ID、7 天重签、证书吊销、UI 自动化密码与 WDA 卡死  ·  如需切回 WDA，仅需设置 ICTL_IOS_BACKEND=wda（iOS 26 及以下自动走 WDA）</text>
+  <text x="44" y="546" style="font-size:12px;fill:#1f2328">• 开发者镜像取自你自己的 Xcode：请确认 Xcode 许可协议（EULA）是否允许你的具体用途</text>
 </svg>

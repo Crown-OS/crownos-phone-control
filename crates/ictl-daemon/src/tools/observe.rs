@@ -23,9 +23,8 @@ impl Daemon {
             return Ok((tree, true));
         }
         let tree = match self.route(g) {
-            Route::Wda { client: w, .. } => w.tree().await?,
             Route::Native => Box::pin(self.ax_tree(g, super::native::AX_WAIT)).await?,
-            Route::Hid | Route::Unavailable => return Err(wda_unavailable(g)),
+            Route::Hid | Route::Unavailable => return Err(unavailable(g)),
         };
         g.cache.elements = Some((Instant::now(), tree.clone()));
         g.cache.seen.saw_tree(&tree);
@@ -40,13 +39,12 @@ impl Daemon {
         g: &mut Inner,
     ) -> crate::error::Result<(Tree, Option<ictl_device::ax::AxScreen>)> {
         let (tree, screen, cacheable) = match self.route(g) {
-            Route::Wda { client: w, .. } => (w.tree().await?, None, true),
             Route::Native => {
                 let s = Box::pin(self.ax_snapshot(g, super::native::AX_WAIT, false)).await?;
                 let tree = self.snapshot_tree(g, &s).await?;
                 (tree, Some(s), false)
             }
-            Route::Hid | Route::Unavailable => return Err(wda_unavailable(g)),
+            Route::Hid | Route::Unavailable => return Err(unavailable(g)),
         };
         g.cache.elements = cacheable.then(|| (Instant::now(), tree.clone()));
         g.cache.seen.saw_tree(&tree);
@@ -64,7 +62,6 @@ impl Daemon {
         if keep_locked {
             // only looking (a read-only viewer): the passcode isn't typed for it
             let locked = match self.route(g) {
-                Route::Wda { client: w, .. } => w.locked().await?,
                 Route::Native => self.native_locked(g).await?,
                 Route::Hid | Route::Unavailable => false,
             };
@@ -112,7 +109,6 @@ impl Daemon {
     /// 上一次读的元素树受了快照上限或原生无障碍截断时，接在结果后面的说明（含换行）；没有限制时为空
     pub(super) fn snapshot_note(&self, g: &mut Inner, tree: &Tree) -> String {
         let wda_note = match self.route(g) {
-            Route::Wda { client: w, .. } => w.snapshot_note(),
             Route::Native | Route::Hid | Route::Unavailable => None,
         };
         wda_note.or_else(|| incomplete_note(tree)).map(|n| format!("\n{n}")).unwrap_or_default()
@@ -129,46 +125,14 @@ impl Daemon {
         let t0 = Instant::now();
         // 刚滑完读到的树：只作比较的起点，是不是真稳定还要看下一次读到的
         // a starting point only, confirmed or not: it still has to be read the same again
-        let seed = g.cache.swiped_tree.take().filter(|s| s.at.elapsed() < SWIPED_TREE_FRESH).map(|s| s.read);
         let native_seed = g.cache.swiped_snap.take().filter(|s| s.at.elapsed() < SWIPED_TREE_FRESH).map(|s| s.read);
-        let w = match self.route(g) {
-            Route::Wda { client: w, .. } => w,
-            Route::Native => return Box::pin(self.settle_native(g, t0, max, native_seed)).await,
+        match self.route(g) {
+            Route::Native => Box::pin(self.settle_native(g, t0, max, native_seed)).await,
             Route::Hid | Route::Unavailable => {
                 tokio::time::sleep(max.min(Duration::from_millis(500))).await;
-                return Ok(ictl_l10n::tr!("WDA 不可用,等了 0.5 秒", "WDA unavailable, waited 0.5 s").into());
+                Ok(ictl_l10n::tr!("界面还读不了,等了 0.5 秒", "The screen can't be read yet, waited 0.5 s").into())
             }
-        };
-        w.begin_polling().await?;
-        let r = poll_stable(w, t0, max, seed).await;
-        w.end_polling().await;
-        let (msg, settled, tree) = match r? {
-            Polled::FewElements(first) => {
-                // 元素很少：改看画面
-                let note = alert_note(&first);
-                let msg = self.settle_visually(g, t0, max).await?;
-                let change = self.change_note(g, None).await;
-                return Ok(msg + &change + &note);
-            }
-            Polled::Done { msg, settled, tree } => (msg, settled, tree),
-        };
-        let note = alert_note(&tree);
-        // 自己画的加载圈（不是 ActivityIndicator）不在树里，树稳定了页面可能还在加载。
-        // 加载中的页面中间是空的：只在这种时候多看一眼画面（约 0.5 秒），平常不多花时间
-        let msg = if settled {
-            let height = match tree.screen {
-                Some(s) => s.height,
-                None => self.screen(g).await?.height,
-            };
-            if middle_is_empty(&tree, height) { msg + &self.motion_note(g).await } else { msg }
-        } else {
-            msg
-        };
-        let change = self.change_note(g, Some(&tree)).await;
-        g.cache.seen.saw_tree(&tree);
-        // 紧接着的 then=elements 直接用这棵树
-        g.cache.elements = Some((Instant::now(), tree));
-        Ok(msg + &change + &note)
+        }
     }
 
     /// [`Self::settle`] without WDA: the trees the phone pushes say when the screen has settled; a screen with few
@@ -249,7 +213,7 @@ impl Daemon {
     fn native_screen_feed(&self, g: &mut Inner) -> Option<ictl_device::ScreenFeed> {
         match self.route(g) {
             Route::Native => g.session.tunnel.as_mut().and_then(Tunnel::open_hid).and_then(|h| h.screen_feed()),
-            Route::Wda { .. } | Route::Hid | Route::Unavailable => None,
+            Route::Hid | Route::Unavailable => None,
         }
     }
 
@@ -344,18 +308,10 @@ impl Daemon {
     /// 只报系统弹窗；App 自有的 `UIAlertController` 弹窗由带判稳的操作经 `alert_note(&tree)` 负责报告。
     /// A system alert in front: the note for the agent, and the alert's own text
     pub(crate) async fn alert_check(&self, g: &mut Inner) -> crate::error::Result<(String, Option<String>)> {
-        let w = match self.route(g) {
-            Route::Wda { client: w, .. } => w,
+        match self.route(g) {
             Route::Native => return Box::pin(self.native_alert(g)).await,
-            Route::Hid | Route::Unavailable => return Ok((String::new(), None)),
-        };
-        if w.active_app().await? != SPRINGBOARD {
-            return Ok((String::new(), None));
+            Route::Hid | Route::Unavailable => Ok((String::new(), None)),
         }
-        Ok(match w.alert_text().await {
-            Ok(Some(text)) => (alert_msg(&text), Some(text)),
-            _ => (String::new(), None),
-        })
     }
 
     /// Wait for text (or selector match) to appear or to be absent from a successfully read screen.
@@ -369,55 +325,12 @@ impl Daemon {
         may_continue: &mut dyn FnMut() -> bool,
     ) -> crate::error::Result<String> {
         self.ensure_unlocked(g).await?;
-        let t0 = Instant::now();
-        let device = g.conn.device().cloned();
-        let w = match self.route(g) {
-            Route::Wda { client: w, .. } => w,
+        match self.route(g) {
             Route::Native => {
                 return Box::pin(self.native_wait_for(g, text, selector, timeout, disappeared, may_continue)).await;
             }
-            Route::Hid | Route::Unavailable => return Err(wda_unavailable(g)),
-        };
-        let sel = ui_selector(text, selector);
-        let desc = describe_selector(text, selector);
-        // 轮询时不等界面空闲：页面还在加载、播放动画时每次读树也只要约 0.2 秒
-        w.begin_polling().await?;
-        let r = async {
-            let mut view = w.view().await?;
-            let mut view_at = Instant::now();
-            loop {
-                if view_at.elapsed() >= Duration::from_secs(2) {
-                    view = w.view().await?;
-                    view_at = Instant::now();
-                }
-                let tree = w.tree_with_view(view).await?;
-                let why = match wait_match(&tree, sel, &desc, disappeared, t0.elapsed()) {
-                    Some(result) if !disappeared => return Ok(result),
-                    // the lock screen lacks the text too: asked only when it would count as gone
-                    Some(result) => match check_wda_lock(device.as_ref(), w, None, true).await {
-                        Ok(c) if c.locked => return Err(wait_locked()),
-                        Ok(c) if !c.uncertain => return Ok(result),
-                        Ok(_) => Waited::Covered,
-                        // not known whether locked: not gone yet, asked again on the next read
-                        Err(e) => {
-                            tracing::debug!("lock state while waiting for {desc:?} to disappear: {e}");
-                            Waited::Covered
-                        }
-                    },
-                    None => Waited::after(&tree, sel, disappeared),
-                };
-                if t0.elapsed() >= timeout {
-                    return Err(wait_timeout(&desc, !selector.is_empty(), timeout, why));
-                }
-                if !may_continue() {
-                    return Err(wait_interrupted(&desc, t0.elapsed()));
-                }
-                tokio::time::sleep(Duration::from_millis(300).min(timeout.saturating_sub(t0.elapsed()))).await;
-            }
+            Route::Hid | Route::Unavailable => Err(unavailable(g)),
         }
-        .await;
-        w.end_polling().await;
-        r
     }
 }
 
@@ -597,66 +510,6 @@ mod wait_tests {
 pub(super) fn middle_is_empty(tree: &Tree, screen_h: f64) -> bool {
     let (top, bottom) = ((screen_h * 0.25) as i64, (screen_h * 0.85) as i64);
     tree.elements.iter().filter(|e| e.center.1 > top && e.center.1 < bottom).count() <= 1
-}
-
-/// 轮询元素树直到连续两次一样（位置差不超过 [`STILL_TOLERANCE`]，且没有加载圈）或到 `max`。返回第一次读到的树，以及 (结果说明, 最后的树)；
-/// 第一次读到的元素很少（游戏、地图）时第二项是 None，由调用方改看画面。
-/// 不中途丢弃请求：丢掉的请求手机上仍在执行，后面的请求要排在它后面
-pub(super) async fn poll_stable(
-    w: &mut WdaClient<DeviceTransport>,
-    t0: Instant,
-    max: Duration,
-    seed: Option<Tree>,
-) -> crate::error::Result<Polled> {
-    let view = w.view().await?;
-    let first = match seed {
-        Some(t) => t,
-        None => w.tree_with_view(view).await?,
-    };
-    if first.elements.len() < VISUAL_SETTLE_BELOW {
-        return Ok(Polled::FewElements(first));
-    }
-    let mut prev = first;
-    let (msg, settled) = loop {
-        if t0.elapsed() >= max {
-            let msg = if prev.loading {
-                ictl_l10n::trf!(
-                    "{:.1} 秒内页面一直在加载(有加载圈),按最后的状态返回;要等结果出来用 iphone_wait_for",
-                    "The page kept loading for {:.1} s (spinner shown), returning the last state; to wait for the result use iphone_wait_for",
-                    max.as_secs_f64()
-                )
-            } else {
-                ictl_l10n::trf!(
-                    "{:.1} 秒内界面一直在变(可能有动画),按最后的状态返回",
-                    "The screen kept changing for {:.1} s (perhaps an animation), returning the last state",
-                    max.as_secs_f64()
-                )
-            };
-            break (msg, false);
-        }
-        // 一次读树本身约 0.2 秒，两次之间不用再多等
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        let cur = w.tree_with_view(view).await?;
-        let same = cur.close_to(&prev, STILL_TOLERANCE);
-        prev = cur;
-        if same && !prev.loading {
-            let msg = ictl_l10n::trf!("界面已稳定({:.1} 秒)", "Screen settled ({:.1} s)", t0.elapsed().as_secs_f64());
-            break (msg, true);
-        }
-    };
-    Ok(Polled::Done { msg, settled, tree: prev })
-}
-
-/// 轮询元素树的结果
-pub(super) enum Polled {
-    /// 元素太少（游戏、地图），元素树看不出界面变化，要改看画面
-    FewElements(Tree),
-    Done {
-        msg: String,
-        /// 真的稳定了（不是等到上限）
-        settled: bool,
-        tree: Tree,
-    },
 }
 
 /// 列元素一个都没列出来时的说明。带 filter 没匹配上时要说清楚，不然 agent 会以为屏幕上什么都没有

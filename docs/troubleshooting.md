@@ -22,25 +22,13 @@ Messages follow your system locale (`zh*` for Simplified Chinese, otherwise Engl
 
 ## Native control won't get ready
 
-iOS 27 and later are controlled natively by default, which needs only pairing, Developer Mode, the developer disk image and the accessibility service. When `status` keeps saying 「准备手机失败，稍后重试」:
+The phone is controlled natively, which needs only pairing, Developer Mode, the developer disk image and the accessibility service. When `status` keeps saying 「准备手机失败，稍后重试」:
 
 - **The disk image is missing:** this fork does not download it. Take it from your own Xcode: see `docs/xcode-ddi.md`. After a big iOS update, take it from a newer Xcode.
 - **The phone is locked:** keep it unlocked while it gets ready.
-- **Still stuck:** run `doctor` to see which layer fails and [open an issue](https://github.com/Derrors/iphone-control/issues/new/choose). Meanwhile you can go back to WDA with `ICTL_IOS_BACKEND=wda` in `~/.config/iphone-control/env` and `iphone-control service restart` (needs an Apple ID; see the next section).
-
-## WebDriverAgent won't start
-
-- **"Untrusted developer":** after the first install, trust your Apple ID under *Settings → General → VPN & Device Management* (needs internet on the phone).
-- **Revoked signing certificate:** the launch fails with only `unexpected response` while the profile still looks valid. Each account directory has its own private key (`account/keys/<team>/key.pem`) and certificate; a free team holds two, and plume revokes the first one it can when a new one is needed, whoever it belongs to. Every app signed with the revoked certificate stops launching on every device. The daemon checks two things when the launch is refused: whether the device's WDA profile lists a certificate with this machine's public key (offline, `foreign_wda`), and whether this machine's certificate is still in the team (online, cached as `own_cert` by the daily session check and before an automatic re-sign). Either failing triggers an automatic re-sign of that device, at most once per device every `CERT_HEAL_EVERY` (6 h). Signing that creates or revokes a certificate is logged and notified (`cert`). `doctor` shows both checks.
-- **Expired signature:** free provisioning profiles last 7 days. The daemon re-signs when fewer than `RESIGN_MIN_DAYS` (default 2) remain. `status` shows the remaining time; `resign --force` re-signs now. Automatic re-signing only covers the controlled device, and is checked within a minute after it reconnects or you switch to it. A re-sign that takes too long counts as failed and you get a notification.
-- **Apple ID session expired:** you get a notification, and `resign` fails with a login error. Run `login` again.
-- **Developer Disk Image:** a failure shows on the first line of `status` as `WDA 启动失败，稍后重试：开发者镜像：…`; `doctor` has no separate check for it, and the details are in `logs/daemon.log`. The image comes only from your own Xcode (`docs/xcode-ddi.md`), in `ddi/` of the data directory or in `ICTL_DDI_DIR`. The daemon never deletes it, and the error names any missing file. If mounting keeps failing, the image may be older than the phone's iOS: take it from a newer Xcode.
-
-## Login and signing
-
-- **Two-factor code:** `login`, `setup` and the first run of `iphone-control` ask for it in the terminal, so run them in an interactive terminal (not from a script or a pipe).
-- **Anisette errors:** transient glitches or timeouts on the default public anisette server are retried automatically (up to 3 attempts with short backoff), and routine daily session checks log transient glitches and retry in an hour instead of firing a false "session expired" alert. If the public node stays down, retry later or run your own and set `ICTL_ANISETTE_URL` (see [SECURITY.md](../SECURITY.md)).
-- **Account limits:** free accounts can only have a limited number of app IDs and devices. Use a dedicated Apple ID if your main one is already used with other sideloading tools.
+- **The phone doesn't answer:** the developer disk image query times out again and again. After three timeouts in a row, `status` and `doctor` say so. Unlock the phone; if it still doesn't answer, pair it again: run `iphone-control setup` (it offers to pair again) or `idevicepair pair`, then tap *Trust* on the phone and enter the passcode.
+- **Apple's signing server refuses:** mounting asks `gs.apple.com` for a ticket for this phone (`User-Agent: CrownOS-phone-control/1.0`). If that fails, check the network or the proxy (`HTTPS_PROXY`).
+- **Still stuck:** run `doctor` to see which layer fails and [open an issue](https://github.com/Crown-OS/crownos-phone-control/issues/new/choose).
 
 ## Abnormal daemon restart alerts and removed settings
 
@@ -51,13 +39,13 @@ iOS 27 and later are controlled natively by default, which needs only pairing, D
 
 - **The client can't connect** ("connection closed", "failed to reconnect"): the MCP process itself ended or couldn't start (restarting the daemon doesn't end it: each call connects anew and waits up to 10 seconds for a daemon that is restarting). Reconnect from the client (in Claude Code, run `/mcp`) and check the registered command with `iphone-control mcp-config`. After an upgrade, reconnect too: a running MCP process keeps the old version's tools.
 - **"守护进程正忙…已放弃执行":** an action waited more than 30 seconds for the device, so it was dropped instead of tapping a screen that has changed. Take a screenshot and try again.
-- **An action reports that the WDA connection dropped:** the request was already sent, so it may have happened. It is not redone over HID, to avoid tapping or typing twice. Take a screenshot before trying again.
+- **An action reports that the connection dropped:** the request was already sent, so it may have happened. It is not redone, to avoid tapping or typing twice. Take a screenshot before trying again.
 - **Taps do nothing:** a system alert may be covering the screen; the tool result says so (「屏幕上有系统弹窗…」). Dismiss it with `iphone_tap_element`. Taps right after launching an app are delayed until the launch animation is over.
 - **Typed text is incomplete:** `iphone_type_text` reads the field back and types missing characters again. If it still reports a mismatch, the app is rewriting the field while you type; type shorter pieces.
 
 ## The phone shows a "paired computer" icon and won't auto-lock
 
-The HID fallback keeps a screen-mirroring session open while it is in use (the Dynamic Island shows a computer icon), and so do taps, swipes and buttons under native control on iOS 27 and later, which go through HID; the control page showing the phone's own video uses the same session. It closes after 120 seconds of inactivity by default (configurable via `IPHONE_CONTROL_HID_IDLE_SECS`). If the icon stays, restart the daemon; stopping it closes the session.
+Taps, swipes and buttons go through HID, which keeps a screen-mirroring session open while it is in use (the Dynamic Island shows a computer icon); the control page showing the phone's own video uses the same session. It closes after 120 seconds of inactivity by default (configurable via `IPHONE_CONTROL_HID_IDLE_SECS`). If the icon stays, restart the daemon; stopping it closes the session.
 
 ## macOS
 
@@ -73,8 +61,8 @@ The HID fallback keeps a screen-mirroring session open while it is in use (the D
 - A daemon started by hand logs to its terminal.
 - macOS system logs: use `/usr/bin/log` (zsh has a built-in `log`).
 - `iphone-control service status` shows which service is set up and whether the daemon runs.
-- More detail: set `ICTL_LOG=info,ictl_wda::http=debug` in `~/.config/iphone-control/env` and run `iphone-control service restart` to log every WebDriverAgent request with its duration. Remove it afterwards; it is verbose.
+- More detail: set `ICTL_LOG=info,ictl_device=debug` in `~/.config/iphone-control/env` and run `iphone-control service restart` to log each device request. Remove it afterwards; it is verbose.
 
 ## Reporting a bug
 
-Please include the iPhone or iPad model, iOS version, how you installed it (install.sh, Homebrew, .deb or source; Linux or macOS), and the output of `iphone-control doctor`. Remove anything private (UDID, Apple ID, notification keys) first.
+Please include the iPhone or iPad model, iOS version, how you installed it (install.sh, Homebrew, .deb or source; Linux or macOS), and the output of `iphone-control doctor`. Remove anything private (UDID, notification keys) first.

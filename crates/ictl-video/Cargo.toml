@@ -13,7 +13,6 @@ description = "控制台实时画面编码与转码（MJPEG、H.264/FLV、VideoT
 ictl-fs.workspace = true
 ictl-l10n.workspace = true
 ictl-protocol.workspace = true
-anyhow.workspace = true
 serde.workspace = true
 tokio.workspace = true
 serde_json.workspace = true

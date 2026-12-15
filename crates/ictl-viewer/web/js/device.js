@@ -42,7 +42,7 @@ function applyStatusState(v) {
 async function loadDeviceState() {
   if (S.mode === 'demo') {
     S.daemon = { state: 'Ready', device: demoDev, auto_unlock: true };
-    S.dstatus = { wda_ready: true, locked: D.screen === 'lock', foreground: foreground(), width: DW(), height: DH(), route: 'wda' };
+    S.dstatus = { locked: D.screen === 'lock', foreground: foreground(), width: DW(), height: DH(), route: 'native' };
     S.devices = DEMO_DEVICES.map(d => ({ ...d, controlled: d === demoDev })); S.noAuto = false; S.noSwitch = false; S.statusErr = ''; S.devicesErr = '';
   } else if (S.mode === 'live') {
     const udid = S.udid, sequence = ++statusSequence;
@@ -124,7 +124,7 @@ function renderChips() {
   const route = S.handoff ? handoffLabel(S.handoff) : linkLabel(S.link, S.links);
   if (route && !S.daemonOffline) chips.push(`<span class="chip">${esc(route)}</span>`);
   chips.push(`<span class="chip"><span class="chip-dot ${S.daemonOffline ? 'off' : ready ? 'ok' : d ? 'warn' : S.stream === 'error' ? 'off' : 'warn'}"></span><span>${S.daemonOffline ? tr('服务断开') : ready ? tr('就绪') : d ? tr('未就绪') : S.stream === 'error' ? tr('画面断开') : tr('连接中')}</span></span>`);
-  // 不知道锁没锁（WDA 没起来、又没有 HID）时不显示
+  // 不知道锁没锁（手机还没准备好）时不显示
   if (s && s.locked != null) {
     chips.push(`<span class="chip"><span class="k">${tr('屏幕')}</span><span>${s.locked ? tr('已锁定') : tr('未锁定')}</span></span>`);
   }
@@ -158,10 +158,14 @@ function renderStatusPanel() {
   const fact = ([k, v], mono = false) => `<div class="fact"><dt class="fact-k">${esc(k)}</dt><dd class="fact-v${mono ? ' mono' : ''}">${esc(v)}</dd></div>`;
   const facts = [
     [tr('前台 App'), s?.foreground], [tr('屏幕'), s?.locked != null && (s.locked ? tr('已锁定') : tr('未锁定'))],
-    [tr('操作通道'), s?.route === 'wda' ? 'WDA' : s?.route === 'hid' ? tr('HID 后备') : s?.route === 'native' ? tr('原生') : null],
+    [tr('操作通道'), s?.route === 'hid' ? tr('HID 后备') : s?.route === 'native' ? tr('原生') : null],
     [tr('屏幕尺寸'), screen && `${screen.W} × ${screen.H} pt`], [tr('自动解锁'), d && (d.auto_unlock ? tr('已设置密码') : tr('未设置'))]
   ].filter(([,v]) => v);
   $('#nav-facts').hidden = !selected || !facts.length;
+  // the developer disk image is Apple's, from the user's own Xcode: said wherever control works
+  const eula = $('#eula-note');
+  eula.hidden = !selected || d?.state !== 'Ready';
+  eula.textContent = tr('请确认 Xcode 许可协议（EULA）是否允许你的具体用途：开发者镜像来自你自己的 Xcode，按它的条款使用。');
   navigatorHTML('#nav-facts', facts.map(row => fact(row)).join(''));
   const ids = [['ProductType', dev?.model], ['UDID', selected]].filter(([,v]) => v);
   $('#device-identifiers').hidden = !ids.length;

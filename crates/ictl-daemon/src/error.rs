@@ -6,12 +6,9 @@ use crate::protocol::{Delivery, FailureStage, Response};
 use ictl_device::DeviceError;
 use ictl_tasks::TaskError;
 use ictl_unlock::UnlockError;
-use ictl_wda::WdaError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error(transparent)]
-    Wda(#[from] WdaError),
     #[error(transparent)]
     Device(#[from] DeviceError),
     #[error(transparent)]
@@ -38,16 +35,6 @@ impl Error {
 
     pub fn readback(message: impl std::fmt::Display) -> Self {
         Self::action(Delivery::Sent, FailureStage::Readback, message)
-    }
-
-    pub fn wda_input(e: WdaError) -> Self {
-        let (delivery, stage) = match e {
-            WdaError::BeforeInput(_) => (Delivery::NotSent, FailureStage::Preflight),
-            WdaError::Unavailable(_) => (Delivery::NotSent, FailureStage::Connect),
-            WdaError::Write(_) => (Delivery::Unknown, FailureStage::Send),
-            _ => (Delivery::Unknown, FailureStage::Reply),
-        };
-        Self::action(delivery, stage, e)
     }
 
     /// Add caller-facing context without losing the original delivery classification.
@@ -85,39 +72,5 @@ impl From<&str> for Error {
 impl From<Error> for String {
     fn from(e: Error) -> Self {
         e.to_string()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn input_stage_survives_conversion_to_a_daemon_reply() {
-        let tap = crate::protocol::Request::Tap { x: 0., y: 0., count: 1 };
-        for (e, delivery, stage) in [
-            (
-                WdaError::BeforeInput(Box::new(WdaError::Timeout("session".into()))),
-                Delivery::NotSent,
-                FailureStage::Preflight,
-            ),
-            (WdaError::Unavailable("offline".into()), Delivery::NotSent, FailureStage::Connect),
-            (WdaError::Write("partial".into()), Delivery::Unknown, FailureStage::Send),
-            (WdaError::Timeout("no reply".into()), Delivery::Unknown, FailureStage::Reply),
-        ] {
-            let r = Error::wda_input(e).response();
-            assert_eq!(r.delivery(&tap), delivery);
-            assert_eq!(r.failure_stage(), Some(stage));
-        }
-        assert_eq!(Response::error("older daemon").delivery(&tap), Delivery::Unknown);
-    }
-
-    /// The caller reads the same text as before: a cause's own, or the daemon's message
-    #[test]
-    fn the_text_is_the_cause_s_own() {
-        let e: Error = WdaError::StartFailed("x".into()).into();
-        assert_eq!(e.to_string(), WdaError::StartFailed("x".into()).to_string());
-        assert!(matches!(e, Error::Wda(WdaError::StartFailed(_))), "and the cause is still there");
-        assert_eq!(String::from(Error::from("手机未连接")), "手机未连接");
     }
 }

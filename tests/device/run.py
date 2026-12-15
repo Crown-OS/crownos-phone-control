@@ -10,7 +10,7 @@ The MCP server command comes from MCP_CMD (default: `iphone-control mcp`; for a 
 full path, e.g. `target/release/iphone-control mcp`). With MCP_URL set it connects there over HTTP instead (the
 viewer's `/mcp`; MCP_CA trusts its self-signed certificate), see mcp_http.py. Screenshots go to SHOTS_DIR (default: ./shots).
 
-It first asks which device it controls (model, iOS version, screen, native or WDA: the `###` line, which a pull
+It first asks which device it controls (model, iOS version, screen, native: the `###` line, which a pull
 request needs) and at the end checks that it is still the same one: another session switching devices in between
 makes the run worthless. With EXPECT_UDID set it stops at once when the device controlled is another one (two
 instances run side by side, see instances.py).

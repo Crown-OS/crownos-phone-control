@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-label="iphone-control 架构：AI 客户端经 stdio 调用 iphone-control mcp，可选的控制台（iphone-control viewer）经 HTTPS 服务浏览器和远程 agent，两者都经 Unix socket 交给守护进程。守护进程是核心：经 USB 或 Wi-Fi 操作 iPhone 或 iPad，iOS 27 起用原生控制，iOS 17–26 用 WebDriverAgent，控制台关着也照常运行">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-label="iphone-control 架构：AI 客户端经 stdio 调用 iphone-control mcp，可选的控制台（iphone-control viewer）经 HTTPS 服务浏览器和远程 agent，两者都经 Unix socket 交给守护进程。守护进程是核心：经 USB 或 Wi-Fi 操作 iPhone 或 iPad，仅 iOS 27 及以上，用原生控制（开发者镜像取自用户自己的 Xcode），控制台关着也照常运行">
   <title>iphone-control 整体架构</title>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -70,11 +70,11 @@
   <text x="444" y="258" style="font-size:14px;fill:#9198a1">无障碍服务 · HID · CoreDevice</text>
   <text x="444" y="282" style="font-size:14px;fill:#9198a1">手机免安装，无需 Apple ID 与签名</text>
   <rect x="420" y="322" width="440" height="116" rx="14" fill="#0d1117" stroke="#155e75" stroke-width="1.5"/>
-  <text x="444" y="362" style="font-size:18px;font-weight:700;fill:#e6edf3">WebDriverAgent</text>
+  <text x="444" y="362" style="font-size:18px;font-weight:700;fill:#e6edf3">开发者镜像</text>
   <rect x="748" y="343" width="98" height="24" rx="12.0" fill="#3d444d"/>
-  <text x="797.0" y="359.32" text-anchor="middle" style="font-size:12px;font-weight:600;fill:#e6edf3">iOS 17–26</text>
-  <text x="444" y="394" style="font-size:14px;fill:#9198a1">运行于回环 / Wi-Fi 隧道，免费 Apple ID 签名</text>
-  <text x="444" y="418" style="font-size:14px;fill:#9198a1">7 天描述文件到期前自动重签</text>
+  <text x="797.0" y="359.32" text-anchor="middle" style="font-size:12px;font-weight:600;fill:#e6edf3">你的 Xcode</text>
+  <text x="444" y="394" style="font-size:14px;fill:#9198a1">从你自己的 Xcode 提取，由守护进程挂载</text>
+  <text x="444" y="418" style="font-size:14px;fill:#9198a1">请确认 Xcode 许可协议（EULA）是否允许你的用途</text>
   <rect x="420" y="458" width="440" height="116" rx="14" fill="#0d1117" stroke="#155e75" stroke-width="1.5"/>
   <text x="444" y="498" style="font-size:18px;font-weight:700;fill:#e6edf3">任务监管与守护</text>
   <text x="444" y="530" style="font-size:14px;fill:#9198a1">暂停 · 插话 · 接管 · 敏感操作前人工确认</text>
@@ -86,15 +86,15 @@
   <rect x="1002" y="100" width="156" height="336" rx="26" fill="url(#screen)"/>
   <rect x="1050" y="112" width="60" height="16" rx="8" fill="#0b1220"/>
   <text x="1080" y="206" text-anchor="middle" style="font-size:20px;font-weight:700;fill:#ffffff">iPhone / iPad</text>
-  <text x="1080" y="232" text-anchor="middle" style="font-size:15px;fill:#d5f3fb">iOS 17+</text>
+  <text x="1080" y="232" text-anchor="middle" style="font-size:15px;fill:#d5f3fb">iOS 27 及以上</text>
   <rect x="1012" y="268" width="136" height="64" rx="12" fill="#ffffff" fill-opacity="0.15"/>
   <text x="1080" y="296" text-anchor="middle" style="font-size:15px;font-weight:600;fill:#ffffff">iOS 27+</text>
   <text x="1080" y="318" text-anchor="middle" style="font-size:14px;font-weight:600;fill:#ffffff">手机免安装</text>
-  <text x="1080" y="392" text-anchor="middle" style="font-size:13px;fill:#c4ecf7">iOS 17–26:</text>
-  <text x="1080" y="412" text-anchor="middle" style="font-size:13px;fill:#c4ecf7">WebDriverAgent</text>
+  <text x="1080" y="392" text-anchor="middle" style="font-size:13px;fill:#c4ecf7">配对一次，</text>
+  <text x="1080" y="412" text-anchor="middle" style="font-size:13px;fill:#c4ecf7">点「信任」</text>
   <path d="M862 516 C 904 516, 920 546, 944 546" fill="none" stroke="#9198a1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
   <rect x="948" y="496" width="236" height="104" rx="16" fill="#2b2111" stroke="#d4a72c" stroke-width="1.5"/>
   <text x="968" y="530" style="font-size:16px;font-weight:700;fill:#e6edf3">出站 HTTPS</text>
-  <text x="968" y="558" style="font-size:14px;fill:#9198a1">Apple ID（仅 WDA）· 镜像</text>
+  <text x="968" y="558" style="font-size:14px;fill:#9198a1">Apple TSS（镜像票据）</text>
   <text x="968" y="580" style="font-size:14px;fill:#9198a1">Bark · Telegram 通知</text>
 </svg>

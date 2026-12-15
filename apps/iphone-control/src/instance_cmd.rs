@@ -578,12 +578,6 @@ async fn remove(name: &str, purge: bool) -> anyhow::Result<()> {
     // what --purge deletes: the instance's own directory as worked out from the data root and its name, never a
     // path the registration names elsewhere
     let purge_dir = if purge { Some(purge_target(&root_dir, name, &reg.managed.data_dir)?) } else { None };
-    // its background WDAs, as `service stop` ends them: by its id, on the devices whose lease can be taken
-    let mut cfg = ictl_daemon::Config::from_env(&reg.managed.data_dir);
-    (cfg.instance, cfg.instance_id, cfg.root) = (Some(name.into()), reg.managed.id.clone(), root_dir.clone());
-    for (udid, s) in ictl_daemon::detached::end_recorded(&cfg).await {
-        println!("  WDA {udid}: {s:?}");
-    }
     let left = instance::scan(&registry).map(|s| s.registered.len() > 1).unwrap_or(true);
     crate::service::instance_remove_files(name, left)?;
     std::fs::remove_file(registry.join(format!("{name}.env")))?;

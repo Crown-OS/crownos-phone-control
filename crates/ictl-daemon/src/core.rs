@@ -1,10 +1,10 @@
 //! 守护进程核心：唯一持有设备的进程。共享状态、请求分发、快照。
 //!
 //! 并发模型（全部跑在主循环的 LocalSet 里，单线程协作）：
-//! - 设备相关的状态在 `Inner` 里，一把锁串行访问：HID 会话、WDA 会话只能有一个持有者，
-//!   也不会出现 toolkit 那种「长请求期间被巡检误判 WDA 挂了」的问题
+//! - 设备相关的状态在 `Inner` 里，一把锁串行访问：HID 会话、无障碍会话只能有一个持有者，
+//!   长请求期间也不会被巡检误判手机挂了
 //! - 每个控制请求一个任务，拿到锁才执行；巡检（`crate::supervise`）拿不到锁就跳过这一轮
-//! - 耗时的事不持锁：启动 WDA（含挂开发者镜像，最长约 2 分钟）、重签、会话检查在后台跑，做完再持锁写结果
+//! - 耗时的事不持锁：准备手机（含挂开发者镜像）在后台跑，做完再持锁写结果
 //! - `status` 读发布出来的快照（watch 通道），不碰锁
 //! - 改变手机状态的请求排队超过 [`STALE`] 就放弃，免得点击落到已经变了的屏幕上
 //!
@@ -17,13 +17,12 @@ use std::time::{Duration, Instant};
 
 use ictl_device::{AppInfo, Device, DeviceError, DeviceInfo, Endpoint, Link, Rotation, ScreenSize, Tunnel};
 use ictl_unlock::UnlockConfig;
-use ictl_wda::{WdaClient, WdaRunner, http::DeviceTransport};
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::Config;
 use crate::eventlog::EventLog;
-use crate::machine::{Backoff, DeviceState, Misses};
+use crate::machine::{Backoff, DeviceState};
 use crate::notify::{self, Dedup, Event};
 use crate::protocol::{Delivery, FailureStage, Request, Response};
 use crate::watchdog::Heartbeat;
@@ -52,10 +51,7 @@ mod unlock;
 pub(crate) use dispatch::{checks_endpoint, in_background};
 pub use ictl_protocol::DaemonSnapshot as Snapshot;
 pub(crate) use ictl_protocol::{DisplayGeometry, Elsewhere, InstanceIdentity};
-pub use persist::DeviceProfile;
-#[cfg(test)]
-pub(crate) use persist::ResignRecord;
-pub(crate) use persist::{ButtonWays, Persisted};
+pub(crate) use persist::Persisted;
 
 /// 一次请求的附带条件（来自请求里的 [`ictl_protocol::CANCEL_ON_CLOSE`]、[`ictl_protocol::EXPECT_UDID`]）
 #[derive(Default)]
@@ -111,6 +107,18 @@ pub(crate) fn update_display_geometry(
     true
 }
 
+/// Preparations in a row that time out asking the phone before it is taken to need pairing again: the user's own
+/// phone answered nothing for minutes until `idevicepair pair` was run again, while a locked phone says so at once
+pub(crate) const REPAIR_AFTER: u32 = 3;
+
+/// What to do when the phone keeps not answering the developer services ([`REPAIR_AFTER`])
+pub fn repair_pairing_hint() -> &'static str {
+    ictl_l10n::tr!(
+        "手机不应答开发者服务（查询开发者镜像一直超时）。先解锁手机；还不行就重新配对：运行 iphone-control setup（会提示重新配对）或 idevicepair pair，再在手机上点「信任」并输入锁屏密码",
+        "The phone doesn't answer the developer services (the developer disk image query keeps timing out). Unlock the phone. If it still doesn't answer, pair it again: run iphone-control setup (it offers to pair again) or idevicepair pair, then tap “Trust” on the phone and enter the passcode"
+    )
+}
+
 /// What is known about the device being controlled. Replaced as a whole when that device goes away or changes
 /// ([`Daemon::forget_device`]), so a new field can't be left holding the previous device's value.
 ///
@@ -121,14 +129,15 @@ pub(crate) struct PerDevice {
     pub display: Option<DisplayGeometry>,
     /// Last complete measurement; passive partial samples never extend this window.
     pub display_verified_at: Option<Instant>,
-    /// 这台手机上的 WDA 描述文件
-    pub device_profile: DeviceProfile,
     /// 最近一次由 WDA 或 SpringBoard 确认的界面旋转及读取时间。只在短暂掉线时给 HID 使用，不持久化。
     /// 模块私有：外部只读（[`Self::last_rotation`]），写入一律经 [`Daemon::observe_rotation`] /
     /// [`Daemon::record_display_sample`]，确保新方向与已发布 `display` 冲突时立刻作废旧视图令牌。
     last_rotation: Option<(Instant, Rotation)>,
-    /// 开发者镜像连续挂载失败次数，到 3 次清缓存重新下载
+    /// 开发者镜像连续挂载失败次数，到 3 次提示从 Xcode 重新提取
     pub ddi_failures: u32,
+    /// Preparations in a row that timed out asking the phone (the developer disk image query): at [`REPAIR_AFTER`]
+    /// the phone most likely has to be paired again ([`repair_pairing_hint`])
+    pub query_timeouts: u32,
     /// 原生控制就绪后，上次查开发者镜像和无障碍服务还在不在的时间，和接连几次没查成（[`crate::supervise::native::Liveness`]）
     pub alive_checked: Option<Instant>,
     pub alive_misses: u32,
@@ -321,13 +330,9 @@ impl<V> PidCache<V> {
     }
 }
 
-/// What preparing a phone for native control gives: the developer disk image's version if it was mounted just now,
-/// what became of the WDA launched in the background earlier (if one was recorded for it), and an already-open tunnel
-/// to reuse when the DDI was already mounted; failed, whether it was the mount itself.
-pub(crate) type Prepared = std::result::Result<
-    (Option<String>, Option<(String, crate::detached::StoppedWda)>, Option<Box<Tunnel>>),
-    (DeviceError, bool),
->;
+/// What preparing a phone gives: the developer disk image's version if it was mounted just now, and an already-open
+/// tunnel to reuse when the DDI was already mounted; failed, whether it was the mount itself.
+pub(crate) type Prepared = std::result::Result<(Option<String>, Option<Box<Tunnel>>), (DeviceError, bool)>;
 
 /// The last decoded screenshot captured while waiting for the screen to settle ([`SessionCaches::screenshot`]):
 /// reused by a following `then=screenshot` within its `max_age_ms` window to avoid both a second full-screen fetch
@@ -341,7 +346,7 @@ pub(crate) struct CachedShot {
     pub via: &'static str,
 }
 
-/// A read taken as a swiped list stopped ([`SessionCaches::swiped_tree`])
+/// A read taken as a swiped list stopped ([`SessionCaches::swiped_snap`])
 pub(crate) struct Swiped<T> {
     pub at: Instant,
     pub read: T,
@@ -398,15 +403,12 @@ impl HidState {
     }
 }
 
-/// Active transport and control sessions (CoreDevice tunnel, WDA, HID, AX, background bring-up, screen viewers).
+/// Active transport and control sessions (CoreDevice tunnel, HID, AX, background bring-up, screen viewers).
 pub(crate) struct SessionState {
     /// HID 和截图用的隧道（HID 会话归它所有）
     pub tunnel: Option<Tunnel>,
-    pub runner: Option<WdaRunner>,
-    pub wda: Option<WdaClient<DeviceTransport>>,
     /// 原生控制：后台挂开发者镜像（结果：挂上的版本，已挂载为 None；失败时带上「是不是挂载这一步」）
     pub preparing: Option<JoinHandle<Prepared>>,
-    pub wda_misses: Misses,
     pub backoff: Backoff,
     /// Ephemeral HID media/touch state for the current tunnel
     pub hid: HidState,
@@ -438,9 +440,7 @@ pub(crate) struct SessionCaches {
     pub elements: Option<(Instant, ictl_ui::Tree)>,
     /// 最近一次等稳定时拉回来的原始 PNG 截图。只在调用方允许（max_age_ms）时复用；操作开始或会话重置时清掉
     pub screenshot: Option<CachedShot>,
-    /// 滑动等列表停下时最后读到的树（[`crate::tools`] 的 `settle` 拿来当比较的起点）
-    pub swiped_tree: Option<Swiped<ictl_ui::Tree>>,
-    /// The same under native control: the frontmost app's last read once the list stopped, without what SpringBoard
+    /// The frontmost app's last read once the list stopped, without what SpringBoard
     /// shows over it (that is read once by whoever uses it)
     pub swiped_snap: Option<Swiped<ictl_device::ax::AxScreen>>,
     /// 原生控制：已确认只有极少无障碍元素（游戏、地图等）的前台非 SpringBoard 进程号与确认时间（按 [`PidCache::FOR`] 过期）；
@@ -493,8 +493,6 @@ pub struct Daemon {
     pub log: EventLog,
     pub(crate) inner: locks::InnerLock,
     snap: watch::Sender<Snapshot>,
-    /// Replacing the published WDA route also ends the viewer streams using the old session.
-    pub(crate) mjpeg_route: watch::Sender<Option<crate::mjpeg::PublishedRoute>>,
     pub(crate) mux_session: watch::Sender<u64>,
     /// The kept Web Inspector connection (developer tools), separate from `inner` so a slow page doesn't hold up
     /// taps and screenshots; see [`crate::web`]
@@ -530,8 +528,6 @@ pub struct Daemon {
     pub(crate) claimer: Arc<crate::claim::Claimer>,
     /// At most this many other devices' details are read at once
     pub(crate) probes: Arc<tokio::sync::Semaphore>,
-    /// The `wda-bridge` connections open ([`crate::forward`])
-    pub(crate) forwards: Arc<crate::forward::Forwards>,
     /// Tasks being opened now ([`Snapshot::task_opening`])
     pub(crate) task_opening: std::sync::atomic::AtomicUsize,
     /// Counts the selections written since the start ([`InstanceIdentity::selection_generation`])
@@ -706,7 +702,7 @@ pub(crate) async fn close_preparing(h: tokio::task::JoinHandle<Prepared>, wait: 
         if !h.is_finished() {
             h.abort();
         }
-        if let Ok(Ok((_, _, Some(t)))) = h.await {
+        if let Ok(Ok((_, Some(t)))) = h.await {
             Box::pin(t.close()).await;
         }
     } else {
@@ -724,54 +720,37 @@ pub fn device_label(i: &DeviceInfo) -> String {
     }
 }
 
-/// WDA 不可用时的说明。HID 后备路线靠 iOS 27 起才有的 CoreDevice 屏幕服务，低版本不能说「照常用」
-pub(crate) fn wda_down(state: &DeviceState, info: Option<&DeviceInfo>) -> String {
-    // 没接设备时 WDA 不会自己起来，也没有 HID 后备
-    if matches!(state, DeviceState::Absent) {
-        return ictl_l10n::tr!(
-            "WDA 不可用(手机未连接);接上设备后守护进程会自动拉起 WDA",
-            "WDA unavailable (phone not connected); the daemon starts WDA once a device is plugged in"
+/// Why an action can't reach the phone now ([`Route::Unavailable`], or a phone that isn't ready yet)
+pub(crate) fn not_ready(state: &DeviceState, info: Option<&DeviceInfo>) -> String {
+    match state {
+        DeviceState::Absent => ictl_l10n::tr!(
+            "手机未连接:用 USB 接上，或在同一个 Wi-Fi 里打开手机",
+            "The phone isn't connected: plug it in over USB, or keep it on the same Wi-Fi"
         )
-        .into();
-    }
-    // 原生控制（iOS 27 起不用 WDA）：只是还没准备好
-    if let DeviceState::Preparing { .. } = state {
-        return ictl_l10n::trf!(
-            "手机还没准备好({}),通常几秒到半分钟;截图、点击、滑动、按键可照常用",
-            "The phone isn't ready yet ({}), usually a few seconds to half a minute; screenshots, taps, swipes and buttons still work",
+        .into(),
+        DeviceState::Preparing { .. } => ictl_l10n::trf!(
+            "手机还没准备好({}),通常几秒到半分钟",
+            "The phone isn't ready yet ({}), usually a few seconds to half a minute",
             state.describe()
-        );
-    }
-    let fallback = if hid_supported(info) {
-        ictl_l10n::tr!("截图/点击/滑动/按键可照常用", "screenshots/taps/swipes/buttons still work")
-    } else {
-        ictl_l10n::tr!(
-            "这台手机 iOS 低于 27,没有 HID 后备路线,WDA 恢复前截图、点击等操作都用不了",
-            "this phone runs iOS below 27 and has no HID fallback, so screenshots, taps etc. don't work until WDA is back"
+        ),
+        DeviceState::NeedsNewerIos { .. } => state.describe(),
+        _ if info.is_some_and(|i| !matches!(i.major_version(), 0 | 27..)) => ictl_l10n::tr!(
+            "只能控制 iOS 27 及以上的手机，请先更新手机",
+            "Only iOS 27 and later can be controlled. Update the phone first"
         )
-    };
-    // 状态还是「就绪」：WDA 在两次巡检之间刚掉线，下一轮巡检才会发现并重新拉起
-    let why = if *state == DeviceState::Ready {
-        ictl_l10n::tr!("刚掉线", "just dropped").to_owned()
-    } else {
-        state.describe()
-    };
-    ictl_l10n::trf!(
-        "WDA 不可用({why}),守护进程一般 1~2 分钟内会拉起;{fallback}",
-        "WDA unavailable ({why}), the daemon usually restarts it within 1-2 minutes; {fallback}"
-    )
+        .into(),
+        _ => ictl_l10n::trf!("手机还没准备好({})", "The phone isn't ready yet ({})", state.describe()),
+    }
 }
 
-/// Fallback path when WDA turns out unreachable (`WdaError::Unavailable`) mid-call on a fallback-capable action
-/// (taps, swipes, typing, buttons, screenshots). Carried inside [`Route::Wda`] so fallback chains decide routing once
-/// via [`Daemon::route`] instead of interleaving separate `wda` / `native` / `hid_supported` checks.
+/// What the phone in use supports, decided once per action ([`Daemon::supports`])
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum After {
-    /// Full native control (iOS 27+ configured to run natively)
+    /// Full native control (iOS 27 and later)
     Native,
-    /// HID-only fallback (iOS 27+ configured to use WDA, or unknown version)
+    /// The version isn't known yet: screenshots, touches and buttons over HID
     Hid,
-    /// No fallback available (below iOS 27)
+    /// Nothing (below iOS 27)
     None,
 }
 
@@ -782,27 +761,23 @@ impl After {
     }
 }
 
-/// How an action reaches the device in use, decided once per action ([`Daemon::route`]). Every action matches all four
-/// variants (no `_`), including fallback chains via [`Route::Wda`]'s `then: After`: a new action always has to say
-/// what it does on WDA, natively, on HID fallback, and when WDA is down without HID.
-pub(crate) enum Route<'a> {
-    /// WDA is up (`then` names the fallback if WDA turns out unreachable mid-call)
-    Wda { client: &'a mut WdaClient<DeviceTransport>, then: After },
-    /// iOS 27 and later driven natively, without WDA
+/// How an action reaches the device in use, decided once per action ([`Daemon::route`]). Every action matches all
+/// variants (no `_`): a new action always has to say what it does natively, over HID only, and when it can't run.
+pub(crate) enum Route {
+    /// iOS 27 and later, driven natively
     Native,
-    /// WDA is down on a device that has the HID fallback (iOS 27 and later set to use WDA): screenshots, touches and
-    /// buttons go over HID
+    /// The version isn't known yet: screenshots, touches and buttons go over HID
     Hid,
-    /// WDA is down and there is no HID fallback (below iOS 27)
+    /// The phone can't be controlled (below iOS 27, or not ready)
     Unavailable,
 }
 
-/// The error for an action that needs WDA while it is down ([`wda_down`])
-pub(crate) fn wda_unavailable(g: &Inner) -> crate::error::Error {
-    wda_down(&g.conn.state, g.conn.info.as_ref()).into()
+/// The error for an action that can't reach the phone now ([`not_ready`])
+pub(crate) fn unavailable(g: &Inner) -> crate::error::Error {
+    not_ready(&g.conn.state, g.conn.info.as_ref()).into()
 }
 
-/// HID 后备路线（免 WDA 截图、点击）只有 iOS 27 起能用；不知道版本时照常尝试
+/// HID (screenshots, touches, buttons) works from iOS 27 on; tried as usual while the version isn't known
 pub(crate) fn hid_supported(info: Option<&DeviceInfo>) -> bool {
     info.is_none_or(|i| matches!(i.major_version(), 0 | 27..))
 }
@@ -821,27 +796,9 @@ impl Daemon {
         Self::with_persisted(cfg, persisted)
     }
 
-    fn with_persisted(cfg: Config, mut persisted: Persisted) -> Arc<Self> {
+    fn with_persisted(cfg: Config, persisted: Persisted) -> Arc<Self> {
         let log = EventLog::new(&cfg.logs());
         unlock::migrate_unlock_disabled(&cfg, &log);
-        // Eagerly migrate legacy `detached_*` entries from `state.json` into `<data root>/wda-adopt/`
-        // (atomic create_new + fsync) before cleaning `state.json` under the daemon's lifecycle lock.
-        // Only save when at least one entry was drained (migrated or skipped as already present) so
-        // stopped legacy PIDs cannot resurrect on the next restart; if every entry failed, leave the
-        // file on disk untouched.
-        let migration =
-            persisted.migrate_legacy_detached_wdas(&cfg.adopt_dir(), &cfg.instance_id, cfg.instance.is_none());
-        if migration.drained_any()
-            && let Err(e) = persisted.try_save(&cfg.state_file())
-        {
-            tracing::warn!(
-                "{}",
-                ictl_l10n::log_trf!(
-                    "迁移旧后台 WDA 记录后清理 state.json 失败：{e}",
-                    "Cleaning up state.json after migrating legacy background WDA records failed: {e}"
-                )
-            );
-        }
         let now = Instant::now();
         let inner = Inner {
             persisted,
@@ -849,10 +806,7 @@ impl Daemon {
             conn: ConnectionState::new(now),
             session: SessionState {
                 tunnel: None,
-                runner: None,
-                wda: None,
                 preparing: None,
-                wda_misses: Misses::default(),
                 backoff: Backoff::default(),
                 hid: HidState::default(),
                 hid_orphans: crate::hidmark::left_over(&cfg.hid_marker_dir()),
@@ -863,10 +817,7 @@ impl Daemon {
                 low_bandwidth_viewers: 0,
             },
             cache: SessionCaches::default(),
-            upkeep: UpkeepState {
-                dedup: Dedup::default(),
-                // 启动一分钟后再做第一次重签检查和会话验证，先让设备就绪
-            },
+            upkeep: UpkeepState { dedup: Dedup::default() },
         };
         let first = Snapshot {
             version: Some(env!("CARGO_PKG_VERSION").into()),
@@ -885,7 +836,6 @@ impl Daemon {
             pinned: cfg.udid.clone().or_else(|| inner.persisted.selected_udid.clone()),
             pinned_by_env: cfg.udid.is_some(),
             persisted: inner.persisted.to_wire(),
-            device_profile: DeviceProfile::NotChecked,
             native: false,
             auto_unlock: false,
             unlock_disabled: cfg
@@ -893,6 +843,7 @@ impl Daemon {
                 .device(cfg.udid.as_deref().or(inner.persisted.selected_udid.as_deref()).unwrap_or(unlock::NO_DEVICE))
                 .is_disabled(),
             notify_configured: cfg.notify.any(),
+            repair_pairing: false,
             log_tail: Vec::new(),
             instance: None,
             task_opening: 0,
@@ -908,7 +859,6 @@ impl Daemon {
             log,
             inner: locks::InnerLock::new(inner),
             snap,
-            mjpeg_route: watch::channel(None).0,
             mux_session: watch::channel(0).0,
             web: Mutex::new(None),
             heartbeat: Heartbeat::new(),
@@ -925,7 +875,6 @@ impl Daemon {
             select_lock: locks::SelectLock::default(),
             claimer: Arc::default(),
             probes: Arc::new(tokio::sync::Semaphore::new(crate::devices::PROBES_AT_ONCE)),
-            forwards: Arc::default(),
             task_opening: std::sync::atomic::AtomicUsize::new(0),
             selection_generation: std::sync::atomic::AtomicU64::new(0),
             discovery: std::sync::Mutex::new(None),
@@ -1126,44 +1075,25 @@ impl Daemon {
         true
     }
 
-    /// Clears the active WDA session, its published MJPEG route, measured display state,
-    /// session caches, and consecutive miss counter. Callers decide whether to abort in-flight
-    /// background start/prepare tasks ([`Self::drop_session`]) or preserve them ([`Self::drop_tunnel`]).
-    pub(crate) fn clear_wda_session(&self, g: &mut Inner) {
-        self.mjpeg_route.send_replace(None);
-        if let Some(r) = g.session.runner.take() {
-            r.stop();
-        }
-        g.session.wda = None;
+    /// Clears the measured display state, session caches, and consecutive miss counter
+    pub(crate) fn clear_session(&self, g: &mut Inner) {
         g.dev.display = None;
         g.dev.display_verified_at = None;
         g.cache.reset();
-        g.session.wda_misses.reset();
     }
 
-    /// 丢掉整个会话：runner、WDA 客户端、正在后台启动的任务、隧道（先停 HID 媒体流）
+    /// 丢掉整个会话：正在后台准备的任务、隧道（先停 HID 媒体流）
     pub(crate) async fn drop_session(&self, g: &mut Inner) {
         if let Some(h) = g.session.preparing.take() {
             close_preparing(h, false).await;
         }
-        self.clear_wda_session(g);
+        self.clear_session(g);
         close_tunnel_only(g).await;
     }
 
-    /// Drops the CoreDevice tunnel (stopping HID media first). Over Wi-Fi WDA is reached through it (D20): its session
-    /// and the control page's MJPEG route go with it, and WDA is started again at once rather than looking ready on a
-    /// dead connection until three health checks have failed. Over USB WDA doesn't depend on it and stays
+    /// Drops the CoreDevice tunnel (stopping HID media first)
     pub(crate) async fn drop_tunnel(&self, g: &mut Inner) {
-        let wda_through_tunnel = g.session.wda.as_ref().is_some_and(|w| w.transport().rides_tunnel());
-        if !wda_through_tunnel {
-            return close_tunnel_only(g).await;
-        }
-        self.clear_wda_session(g);
         close_tunnel_only(g).await;
-        if g.conn.state == DeviceState::Ready {
-            self.set_state(g, DeviceState::Preparing { last_error: None });
-        }
-        self.wake.notify_one();
     }
 
     /// Blocks Wi-Fi immediately if the active wireless attachment failed TLS identity verification.
@@ -1207,13 +1137,19 @@ impl Daemon {
         g.dev = PerDevice::default();
     }
 
-    /// WDA 可用就返回客户端（本进程 runner 存活）。模块外统一走 [`Self::route`]
-    fn wda<'a>(&self, g: &'a mut Inner) -> Option<&'a mut WdaClient<DeviceTransport>> {
-        if g.session.runner.as_ref().is_some_and(|r| r.alive()) { g.session.wda.as_mut() } else { None }
+    /// Counts usbmuxd sessions: a new one means every USB route opened before is stale
+    pub(crate) fn mux_generation(&self) -> u64 {
+        *self.mux_session.borrow()
     }
 
-    /// Fallback route when WDA is absent or turns out unreachable ([`After`])
-    pub(crate) fn after_wda(&self, g: &Inner) -> After {
+    /// The phone is on USB and its route was opened under an earlier usbmuxd session
+    pub(crate) fn usb_route_invalidated(&self, g: &Inner) -> bool {
+        g.conn.device().is_some_and(|d| d.link() == ictl_device::Link::Usb)
+            && g.conn.usb_mux_generation != self.mux_generation()
+    }
+
+    /// What the phone in use supports ([`After`])
+    pub(crate) fn supports(&self, g: &Inner) -> After {
         if self.native(g) {
             After::Native
         } else if hid_supported(g.conn.info.as_ref()) {
@@ -1224,15 +1160,11 @@ impl Daemon {
     }
 
     /// How an action reaches the device in use now ([`Route`])
-    pub(crate) fn route<'a>(&self, g: &'a mut Inner) -> Route<'a> {
-        let then = self.after_wda(g);
-        match self.wda(g) {
-            Some(client) => Route::Wda { client, then },
-            None => match then {
-                After::Native => Route::Native,
-                After::Hid => Route::Hid,
-                After::None => Route::Unavailable,
-            },
+    pub(crate) fn route(&self, g: &mut Inner) -> Route {
+        match self.supports(g) {
+            After::Native => Route::Native,
+            After::Hid => Route::Hid,
+            After::None => Route::Unavailable,
         }
     }
 
@@ -1245,17 +1177,6 @@ impl Daemon {
             return None;
         }
         snapshot.device.as_ref().map(|d| d.udid.clone()).filter(|u| !u.is_empty())
-    }
-
-    /// Returns once the daemon no longer controls `udid` (another device was selected, or this one went away)
-    pub(crate) async fn controlled_changes_from(&self, udid: &str) {
-        let mut snap = self.snap.subscribe();
-        loop {
-            let now = snap.borrow_and_update().device.as_ref().map(|d| d.udid.clone()).filter(|u| !u.is_empty());
-            if !now.is_some_and(|u| u.eq_ignore_ascii_case(udid)) || snap.changed().await.is_err() {
-                return;
-            }
-        }
     }
 
     /// Tests: pretend the daemon controls `udid`
@@ -1301,11 +1222,11 @@ impl Daemon {
             pinned,
             pinned_by_env: self.cfg.udid.is_some(),
             persisted: g.persisted.to_wire(),
-            device_profile: g.dev.device_profile.clone(),
             native: self.native(g),
             auto_unlock: unlock.enabled(),
             unlock_disabled: unlock.disabled_by_failure(),
             notify_configured: self.cfg.notify.any(),
+            repair_pairing: g.dev.query_timeouts >= REPAIR_AFTER,
             log_tail: Vec::new(),
             instance: None,
             task_opening: 0,

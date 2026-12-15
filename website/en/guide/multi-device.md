@@ -19,7 +19,7 @@ iphone-control select auto              # back to automatic choice
 Agents use `iphone_list_devices` and `iphone_select_device`, which do the same.
 
 - You can select any device connected over USB or Wi-Fi (matched by UDID, then name, then a unique part of the name; if several match, use the UDID). You can also pre-select a known or paired offline device by UDID so it takes over automatically once online.
-- After switching, wait for the device to be ready: a few seconds with native control (iOS 27 and later) or when re-attaching to a device whose WDA is still running in the background, and 10–60 seconds for a WDA cold start. Check with `status` (or `iphone_status`). A device on iOS 26 or earlier that has never had WDA needs [installing](#install-on-a-new-device) first.
+- After switching, wait for the device to be ready, usually a few seconds. Check with `status` (or `iphone_status`). A device that was never set up needs [setting up](#install-on-a-new-device) first.
 - The control page, `iphone-control viewer`, can switch too; see [Switching on the control page](#control-page).
 
 ## Switching on the control page {#control-page}
@@ -32,9 +32,8 @@ The device picker at the top of the `iphone-control viewer` page switches the co
   - Not connected: plug it in with a cable that carries data.
   - Not paired or Developer Mode off: run `iphone-control setup --reconfigure` in a terminal and pick Phone.
   - Preparing the phone (native control): mounting the disk image and connecting to the accessibility service, usually a few seconds to half a minute.
-  - WDA starting: usually 10–60 seconds.
-  - Not unlocked since a restart: unlock it by hand once; the first time UI automation is enabled after a restart, enter the passcode on the device.
-- **A device without WDA** (iOS 26 and earlier): with an Apple ID signed in, the picture area has a *Sign and install WDA* button. It takes about 1–2 minutes; keep the phone unlocked. Without an Apple ID, it tells you to run `iphone-control setup --reconfigure` and pick Apple ID.
+  - Not unlocked since a restart: unlock it by hand once.
+  - The phone keeps not answering: pair it again (`iphone-control setup`, or `idevicepair pair`), then tap *Trust* on the phone.
 - Only one device is controlled at a time; you can't watch two phones side by side. With [named instances](./instances), devices owned by another instance are labeled and disabled in the picker, and Automatic selection is disabled.
 - Switching is refused while an AI task runs, and when `IPHONE_UDID` pins a device.
 
@@ -54,16 +53,10 @@ The device picker at the top of the `iphone-control viewer` page switches the co
 
 ```bash
 iphone-control select <new device>
-iphone-control setup --reconfigure     # pick Phone: pairing, Developer Mode, signing and installing WDA
+iphone-control setup --reconfigure     # pick Phone: pairing and Developer Mode
 ```
 
-Setup only acts on the controlled device, so `select` first. Signing registers the device with your Apple ID, which uses up one of the account's device slots. Automatic re-signing doesn't register a device that has never had WDA; `doctor` tells you to run `setup` in that case. You can also switch to the new device on the control page and click *Sign and install WDA* (the device must already be paired, with Developer Mode on).
-
-## Re-signing
-
-Automatic re-signing only covers the controlled device. An idle device's profile expires after 7 days. Within a minute of switching back, it is checked and re-signed if it has expired or is about to; you can also run `resign --force`.
-
-Every device is re-signed with the same certificate, so re-signing one doesn't break another. But if an idle device's WDA was signed on another machine (or from an old data directory), that certificate may have been revoked: when WDA won't start after you switch to it, the daemon re-signs it automatically, see the [FAQ](../troubleshoot/faq#cert).
+Setup only acts on the controlled device, so `select` first. Only iOS 27 and later can be controlled.
 
 ## Auto-unlock
 
@@ -82,8 +75,7 @@ A notification's title names the device (the name set on the phone), so the titl
 ## iPad differences
 
 - **Touch ID models:** swiping up on the lock screen shows a Touch ID prompt, and the keypad only appears after tapping *Use Passcode*. The daemon does that itself during auto-unlock.
-- **Landscape:** coordinates follow the current orientation, and auto-unlock and the HID fallback convert them back to the device's native orientation. For the HID fallback's landscape limits, see [Tools](./tools#when-wda-is-down-the-hid-fallback).
-- **No HID fallback on iOS 26:** actions fail while WDA restarts, the same as on an iPhone.
+- **Landscape:** coordinates follow the current orientation, and auto-unlock and the HID fallback convert them back to the device's native orientation.
 - **The screen isn't 430×932:** an iPad mini 5 is 768×1024 in portrait. Go by the screenshot and `iphone_status`.
 
-Verified on: iPad mini 5, iOS 26.6.1 / 26.7.3 (Linux).
+Not yet verified on an iPad with iOS 27 in this fork.

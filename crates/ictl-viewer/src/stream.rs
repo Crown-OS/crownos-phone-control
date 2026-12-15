@@ -14,7 +14,7 @@ use super::pipe::{Pipe, streamed};
 use super::server::{Reply, in_lang, json_reply, reply, reply_with, stream};
 use super::{Ctx, FeedGuard, Head, Pass, protocol, sse};
 
-/// `GET /stream` (MJPEG) or `/video` (H.264, or the phone's own HEVC with `src=device`) of the device the page shows
+/// `GET /video` (H.264, or the phone's own HEVC with `src=device`) of the device the page shows
 pub(super) async fn picture(ctx: Arc<Ctx>, head: &Head, feed: Option<FeedGuard>) -> Reply {
     // the device the page shows (`?udid=`), so a page that hasn't noticed a switch keeps its own picture instead of
     // silently showing another phone. Looked up again each time: after a replug usbmuxd gives the device a new id
@@ -60,81 +60,49 @@ pub(super) async fn picture(ctx: Arc<Ctx>, head: &Head, feed: Option<FeedGuard>)
     } else {
         None
     };
-    // shared with the other pages on this phone: WDA captures a picture for each connection to its MJPEG port. The
-    // daemon opens it (the viewer doesn't reach for the phone itself, D2) and passes WDA's answer on as it comes
-    let socket = ctx.socket.clone();
-    let connect = || async {
-        match protocol::open_mjpeg_stream(&socket, Some(&udid)).await? {
-            Ok(stream) => anyhow::Ok(stream),
-            Err(why) => anyhow::bail!(why),
-        }
+    // the phone's own HEVC video transcoded to H.264, for a page that can't decode HEVC. Shared via `ctx.hevc` so
+    // multiple tabs watching the same phone use one daemon stream and one ffmpeg transcoder instead of multiplying
+    // GPU/CPU load and exhausting `Slots`.
+    let Some(enc) = video.filter(|_| ctx.device_video_allowed) else {
+        return reply(502, "text/plain", "device feed unavailable");
     };
-    let remote = match tokio::time::timeout(ictl_video::STREAM_IDLE, ctx.mjpeg.subscribe(&udid, connect)).await {
-        Ok(Ok(r)) => r,
-        // no WDA (iOS 27 driven natively, or WDA down): the phone's own HEVC video transcoded to H.264, for a page
-        // that can't decode HEVC. Shared via `ctx.hevc` so multiple tabs watching the same phone use one daemon stream
-        // and one ffmpeg transcoder instead of multiplying GPU/CPU load and exhausting `Slots`.
-        _ if ctx.device_video_allowed && video.is_some() => {
-            let Some(enc) = video else { unreachable!("checked") };
-            // the screen in points, to cut the video's padding off by
-            let points = crate::daemon_snapshot_timeout(&ctx.socket, Duration::from_secs(2))
-                .await
-                .ok()
-                .and_then(|s| s.display)
-                .map(|d| (d.width, d.height));
-            let qp = if low { enc.qp().max(ictl_video::LOW_BANDWIDTH_QP) } else { enc.qp() };
-            let socket = ctx.socket.clone();
-            let target_udid = udid.clone();
-            let sub = match ctx
-                .hevc
-                .subscribe(&udid, low, enc, points, qp, &ctx.transcoders, || async move {
-                    ictl_video::device::open(&socket, &target_udid, low).await
-                })
-                .await
-            {
-                Ok(s) => s,
-                Err(ictl_video::transcode::SubscribeError::NoEncoder(e)) => {
-                    return reply(404, "text/plain; charset=utf-8", e);
-                }
-                Err(ictl_video::transcode::SubscribeError::Busy) => {
-                    return reply_with(
-                        503,
-                        "text/plain",
-                        "too many pages transcoding the phone's video",
-                        &[("Retry-After", "10")],
-                    );
-                }
-                Err(ictl_video::transcode::SubscribeError::Stream(e)) => {
-                    return reply(502, "text/plain; charset=utf-8", e);
-                }
-            };
-            let acks = ctx.acks.clone();
-            return octet_stream(lang, move |pipe| async move {
-                let _feed = feed;
-                ictl_video::transcode::serve_subscriber(sub, acks, pipe).await;
-            });
+    // the screen in points, to cut the video's padding off by
+    let points = crate::daemon_snapshot_timeout(&ctx.socket, Duration::from_secs(2))
+        .await
+        .ok()
+        .and_then(|s| s.display)
+        .map(|d| (d.width, d.height));
+    let qp = if low { enc.qp().max(ictl_video::LOW_BANDWIDTH_QP) } else { enc.qp() };
+    let socket = ctx.socket.clone();
+    let target_udid = udid.clone();
+    let sub = match ctx
+        .hevc
+        .subscribe(&udid, low, enc, points, qp, &ctx.transcoders, || async move {
+            ictl_video::device::open(&socket, &target_udid, low).await
+        })
+        .await
+    {
+        Ok(s) => s,
+        Err(ictl_video::transcode::SubscribeError::NoEncoder(e)) => {
+            return reply(404, "text/plain; charset=utf-8", e);
         }
-        _ => return reply(502, "text/plain", "device feed unavailable"),
+        Err(ictl_video::transcode::SubscribeError::Busy) => {
+            return reply_with(
+                503,
+                "text/plain",
+                "too many pages transcoding the phone's video",
+                &[("Retry-After", "10")],
+            );
+        }
+        Err(ictl_video::transcode::SubscribeError::Stream(e)) => {
+            return reply(502, "text/plain; charset=utf-8", e);
+        }
     };
     let acks = ctx.acks.clone();
-    match video {
-        Some(enc) => {
-            let qp = if low { enc.qp().max(ictl_video::LOW_BANDWIDTH_QP) } else { enc.qp() };
-            octet_stream(lang, move |pipe| async move {
-                let _feed = feed;
-                ictl_video::serve(enc, qp, acks, remote, pipe).await;
-            })
-        }
-        None => stream(
-            "multipart/x-mixed-replace; boundary=ictl",
-            streamed(move |pipe| {
-                in_lang(lang, async move {
-                    let _feed = feed;
-                    ictl_video::serve_mjpeg(remote, pipe, ictl_video::STREAM_IDLE).await;
-                })
-            }),
-        ),
-    }
+    octet_stream(lang, move |pipe| async move {
+        let _feed = feed;
+        ictl_video::transcode::serve_subscriber(sub, acks, pipe).await;
+    })
 }
 
 /// A binary stream (H.264, or the phone's own video) written by `handler`

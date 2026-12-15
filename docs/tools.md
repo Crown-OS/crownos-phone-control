@@ -8,7 +8,7 @@ Coordinates are in **points**, the same unit as the pixels of a full-screen `iph
 
 | Tool | Parameters | Notes |
 |---|---|---|
-| `iphone_status` | — | Ready (native control or WDA), locked or not, foreground app, screen size, daemon state |
+| `iphone_status` | — | Ready or not, locked or not, foreground app, screen size, daemon state |
 | `iphone_screenshot` | `x`, `y`, `width`, `height` (all optional, points) | Full screen scaled to points. With a region: cropped from the full-resolution capture and enlarged; the result includes the zoom factor, conversion formula, and structured `width`/`height`/`point_width`/`point_height`/`region`/`coordinate_scale` metadata |
 | `iphone_list_elements` | `filter` (default `""`), `limit` (default 150) | Elements that carry text: type, label, id, value, center point and size. `filter` matches type, label, name or value, case-insensitive (for example `SearchField`). Visibility is judged by position, so something hidden behind a dialog can still be listed. When a native accessibility read stops early (element limit, timeout, depth limit, overlays incomplete), the result notes the cutoff and sets `incomplete`/`incomplete_reason` in `structuredContent` |
 | `iphone_wait_for` | `text`, `kind` (optional), `id` (optional), `match` (`auto`/`exact`/`contains`, default `auto`), `state` (`appeared` by default, or `disappeared`), `timeout` (seconds, default 5, max 30) | Returns as soon as a matching element appears, or with `state: "disappeared"` as soon as none remains on screen; text typed into input fields does not count. `text` may be `""` when `kind` or `id` is given. Use this instead of polling with screenshots |
@@ -18,13 +18,13 @@ Coordinates are in **points**, the same unit as the pixels of a full-screen `iph
 
 | Tool | Parameters | Notes |
 |---|---|---|
-| `iphone_tap` | `x`, `y`, `count` (default 1, max 10) | For targets without text (icons, games, maps); falls back to HID when WDA is down. `count` taps the same point that many times in one gesture, about 0.1 s apart: 2 is a double tap (also turns on Caps Lock on the keyboard's Shift key); for hidden entries that need several taps in a short time, which separate calls or `iphone_batch` are too slow for |
+| `iphone_tap` | `x`, `y`, `count` (default 1, max 10) | For targets without text (icons, games, maps); `count` taps the same point that many times in one gesture, about 0.1 s apart: 2 is a double tap (also turns on Caps Lock on the keyboard's Shift key); for hidden entries that need several taps in a short time, which separate calls or `iphone_batch` are too slow for |
 | `iphone_scroll_collect` | `scroll` (down by default, or up), `filter`, `until`, `max_scrolls` (default 8, max 15), `limit` (default/max 150), `x` | Collects rows in travel order and merges overlapping rows on adjacent screens. Identical accessibility rows can make the overlap ambiguous. Swipes in the middle of the screen, or at `x`: an iPad split view (Settings, Mail) scrolls only the column swiped in, so for the sidebar give an `x` inside it; the column that didn't move isn't collected again. Stops on a visible text match (`found`), an unchanged screen (`end`), `max_scrolls`, or the row `limit`. An interrupted scan returns its collected rows with `interrupted` if the caller is still connected. The matched element includes an uncovered `point` in the final viewport. The phone stays there without a tap. |
 | `iphone_tap_element` | `text`, `kind` (optional), `id` (optional), `match` (`auto`/`exact`/`contains`, default `auto`), `index` (default 0), `scroll` (`down` / `up`), `max_scrolls` (default 8, max 15) | Exact label or name first, then substring (or constrained by `kind`, exact accessibility `id`, and `match`; `text` may be `""` when `kind` or `id` is given). If the element's center is covered (floating toolbar, keyboard, overlay), taps an uncovered part of it; if it is fully covered, does not tap and says so. Before tapping, verifies coordinates stay in bounds and (natively) that the foreground app and screen orientation did not flip since the tree was read. With `scroll`, when it isn't on screen (or is fully covered) it scrolls a slow third of the screen at a time without momentum and looks again, until it is found, the screen stops changing (the end of the list) or `max_scrolls` is reached; the result says how many scrolls it took |
 | `iphone_long_press` | `x`, `y`, `seconds` (default 1, max 10) | Holds one finger still, then lifts: context menus, home-screen quick actions, text selection |
 | `iphone_swipe` | `from_x`, `from_y`, `to_x`, `to_y`, `seconds` (default 0.3, max 10), `hold` (default 0) | Returns after the list has stopped scrolling (up to 2.5 s). Swipe up (`from_y` > `to_y`) to see content further down. `hold` holds the finger still at the start for that many seconds before moving, to drag things that have to be long-pressed first (home-screen icons, reorderable rows); about 0.6 works, under 0.5 usually doesn't pick anything up. `seconds` + `hold` is at most 10 |
 | `iphone_type_text` | `text`, `replace` (default false), `submit` (default false) | Types into the focused field (Chinese supported); fails if no keyboard is shown. Reads the field back afterwards: dropped trailing characters are typed again; if the field still doesn't match, it reports an error and does not press Return. `replace: true` replaces the whole text of a readable focused field (not a password field), and empty `text` empties it; Return is pressed only once the field reads back as exactly the text. Natively the old text is selected and pasted over, and a failure leaves it there; through WDA the field is cleared first, so after a failure the old text is gone |
-| `iphone_press_button` | `button`: `home`, `volume_up`, `volume_down`, `lock` | `home` refuses to act while a system alert is on screen (it would have no effect). Under native control (iOS 27+), buttons go through HID (`home` falls back to swiping up from the bottom if needed). Under WDA, `home` is sent as an IOHID AC Home event and waits until the home screen is in front, `lock` presses the power key over IOHID, and each falls back to the XCTest/WebDriverAgent way if it had no effect |
+| `iphone_press_button` | `button`: `home`, `volume_up`, `volume_down`, `lock` | `home` refuses to act while a system alert is on screen (it would have no effect). Buttons go through HID (`home` falls back to swiping up from the bottom if needed). |
 | `iphone_launch_app` | `app` (bundle id or display name, e.g. `设置`) | Cold-launches the app, or brings it back to where it was if it is already running. Waits until it is in the foreground; returns early and says so if a system alert is blocking it |
 | `iphone_terminate_app` | `app` | Force-quits, like swiping it away in the app switcher; unsaved input is lost. No error if it wasn't running |
 | `iphone_open_url` | `url` | Web pages open in the default browser; URL schemes open their app |
@@ -49,7 +49,7 @@ With `IPHONE_CONTROL_DEV_TOOLS=1` in the MCP server's environment, six more tool
 | `iphone_app_logs` | `process`, `grep`, `since` (seconds, default 60, at most 3600), `limit` (default 100, 1 to 1000), `errors_only` | The phone's unified log (os_log) at the default, Error and Fault levels, one line per entry: seconds ago, `process[pid]`, level, subsystem, message. `process` is an app (name or bundle ID) or a process name. Read-only. See the recording notes below the table |
 | `iphone_crash_reports` | `filter`, `name` | Lists crash reports, newest first (at most 50); with `name`, returns that report (`.ips`, cut at 40,000 characters). Read-only |
 | `iphone_install_app` | `path` | Installs a signed `.ipa` or `.app` from a path on the machine that runs the daemon. Destructive: it replaces an installed copy of the same app |
-| `iphone_uninstall_app` | `app` | Removes an app and its data. `app` must be a bundle ID or the full display name (case-insensitive); an empty, partial or ambiguous name is refused and the candidates are listed. Refuses to remove the WebDriverAgent runner. Inside any AI task, always pauses for human confirmation regardless of `--app` scope. Destructive |
+| `iphone_uninstall_app` | `app` | Removes an app and its data. `app` must be a bundle ID or the full display name (case-insensitive); an empty, partial or ambiguous name is refused and the candidates are listed.  Inside any AI task, always pauses for human confirmation regardless of `--app` scope. Destructive |
 | `iphone_web_targets` | — | Inspectable web pages and WebViews over the Web Inspector service: Safari tabs and inspectable WebViews in apps (debug builds of Capacitor, Cordova, React Native…). One line each: id, type, app, title, URL. Only apps in the foreground answer; needs Settings → Safari → Advanced → Web Inspector. Read-only |
 | `iphone_web_eval` | `expression`, `target`, `timeout` (10 s, at most 60) | Runs JavaScript in a page and returns the result as JSON; a promise is awaited, a DOM node comes back as its description (`"<body>"`). `target` is an id from `iphone_web_targets`, or text in the URL or title; it can be left out when there is one page. Destructive: a script can change the page, submit forms and send requests |
 
@@ -101,7 +101,7 @@ Without `then`, the result still warns when a system alert covers the screen, be
 
 Steps run in order. The batch stops at the first error or the first `iphone_tap_element` that finds nothing, and reports which step it stopped at. `then` applies once, after the last step. `reuse_elements: true` lets `iphone_tap_element` reuse the element tree from the last 10 seconds; use it only when the steps don't change the layout (for example pressing keys on the same keypad).
 
-`one_gesture: true` is for a batch made only of `iphone_tap` steps: the points are tapped one after another in a single WDA gesture, one finger per point, about 0.04 s apart, with no wait for the interface in between. Use it to press keys on one keyboard when a field doesn't take `iphone_type_text` (some in-app web views only take key taps): on an iPhone 12 mini, 7 digit keys took 1.9 s instead of 3.6 s, 20 took 4.6 s instead of 9.6 s. Nothing is checked between the taps, so check the result afterwards with `then` or a screenshot. Any other kind of step in the batch is an error and nothing runs. Without WDA it falls back to tapping the points one by one.
+`one_gesture: true` is for a batch made only of `iphone_tap` steps: the points are tapped one after another in a single gesture, one finger per point, about 0.04 s apart, with no wait for the interface in between. Use it to press keys on one keyboard when a field doesn't take `iphone_type_text` (some in-app web views only take key taps): on an iPhone 12 mini, 7 digit keys took 1.9 s instead of 3.6 s, 20 took 4.6 s instead of 9.6 s. Nothing is checked between the taps, so check the result afterwards with `then` or a screenshot. Any other kind of step in the batch is an error and nothing runs. Without WDA it falls back to tapping the points one by one.
 
 If the MCP client cancels the call, the remaining steps don't run; a request still queued for the device is dropped too. If no device was selected and the controlled device changes during a batch (for example it was unplugged and another one took over), the batch stops with an error.
 
@@ -116,17 +116,14 @@ If the MCP client cancels the call, the remaining steps don't run; a request sti
 }
 ```
 
-## Native control and WDA
+## Native control
 
-iOS 27 and later are controlled natively by default; `ICTL_IOS_BACKEND=wda` goes back to WebDriverAgent, which iOS 26 and earlier always use. The tools and their results are the same, so agents needn't care, with a few differences:
+The phone is controlled natively (iOS 27 and later). A few things agents should know:
 
-- **Rows off the screen aren't listed:** scroll a long list to a row before finding or tapping it by text (WDA lists such rows but can't tap them).
+- **Rows off the screen aren't listed:** scroll a long list to a row before finding or tapping it by text.
 - **Text is always pasted:** `iphone_type_text` puts the text on the phone's pasteboard and pastes it; the daemon taps *Allow Paste*, reads the field back and restores the pasteboard at once.
-- **Coarser elements:** the accessibility service often makes one element of a whole row ("Wi-Fi, Home-WiFi"), so `iphone_list_elements` is shorter than with WDA; finding by contained text still works.
-
-## HID fallback
-
-When WDA can't be reached, screenshots, taps, swipes and buttons fall back to CoreDevice HID (iOS 27 or later). The limits on landscape, screen size and redoing an action are in the [Tools guide](https://derrors.github.io/iphone-control/en/guide/tools#when-wda-is-down-the-hid-fallback).
+- **Coarser elements:** the accessibility service often makes one element of a whole row ("Wi-Fi, Home-WiFi"); finding by contained text still works.
+- **No redo:** a request that reached the phone before the connection dropped is not redone, because the action may have happened. Take a screenshot first.
 
 ## Tips for agents
 
