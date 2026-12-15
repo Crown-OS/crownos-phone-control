@@ -1,0 +1,53 @@
+# Arch package for CrownOS (Apple Silicon Macs and other Arch-based systems).
+#
+# Builds the checkout this file lives in ($startdir/..). The CrownOS Mac
+# packages build (Crown-OS/crownos-mac, scripts/build-crownos) uses it when
+# Crown-OS/crownos-mac-patches adds this repository to the workspace. By hand:
+#
+#   cd packaging && makepkg -si
+#
+# Only iOS 27 and later is controlled. The developer disk image is not in this
+# package: take it from your own Xcode (docs/xcode-ddi.md), and please verify
+# the Xcode license (EULA) for your specific use case.
+
+pkgname=crownos-phone-control
+pkgver=0.5.1
+pkgrel=1
+pkgdesc="Control an iPhone or iPad (iOS 27 and later) over USB or Wi-Fi from AI agents, natively, with no Apple ID"
+arch=(aarch64 x86_64)
+url="https://github.com/Crown-OS/crownos-phone-control"
+license=(MIT)
+depends=(glibc gcc-libs usbmuxd)
+makedepends=(cargo)
+optdepends=(
+  'ffmpeg: the control page picture as H.264 for browsers that cannot decode HEVC'
+  'libimobiledevice: idevicepair, to pair the phone again when it stops answering'
+  'python: scripts/extract-ddi-from-xcode.py, to take the disk image from your Xcode'
+)
+provides=(iphone-control)
+conflicts=(iphone-control)
+options=(!lto !debug)
+
+_repo="$startdir/.."
+
+prepare() {
+  cd "$_repo"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+  cd "$_repo"
+  # The CrownOS build shares one target directory between components.
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$srcdir/target}"
+  cargo build --release --frozen -p iphone-control
+}
+
+package() {
+  cd "$_repo"
+  local target="${CARGO_TARGET_DIR:-$srcdir/target}"
+  install -Dm755 "$target/release/iphone-control" "$pkgdir/usr/bin/iphone-control"
+  install -Dm644 deploy/deb/iphone-control.service "$pkgdir/usr/lib/systemd/user/iphone-control.service"
+  install -Dm755 scripts/extract-ddi-from-xcode.py "$pkgdir/usr/share/crownos-phone-control/extract-ddi-from-xcode.py"
+  install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md docs/xcode-ddi.md THIRD_PARTY.md packaging/env.example
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

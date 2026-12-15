@@ -27,3 +27,6 @@ THIRD_PARTY_LICENSES.html
 
 # macOS Finder metadata
 .DS_Store
+/packaging/src/
+/packaging/pkg/
+/packaging/*.pkg.tar.*

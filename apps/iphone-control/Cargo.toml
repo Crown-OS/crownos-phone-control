@@ -55,7 +55,7 @@ the browser that hands tasks to a local Claude Code or Codex. Runs as a systemd 
 section = "utils"
 priority = "optional"
 depends = "$auto, usbmuxd"
-# the control page's picture as H.264 (about 1/15 of MJPEG's traffic); without it the page uses MJPEG
+# the control page's picture as H.264 for browsers that cannot decode HEVC
 recommends = "ffmpeg"
 maintainer-scripts = "../../deploy/deb"
 assets = [
