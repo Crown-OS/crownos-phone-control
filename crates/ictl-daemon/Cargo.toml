@@ -19,7 +19,6 @@ ictl-ax.workspace = true
 ictl-ui.workspace = true
 ictl-device.workspace = true
 ictl-wda.workspace = true
-ictl-sign.workspace = true
 ictl-unlock.workspace = true
 ictl-protocol.workspace = true
 ictl-tasks.workspace = true

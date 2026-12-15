@@ -978,26 +978,25 @@ mod tests {
         }
     }
 
-    /// Without WDA, a device below iOS 27 gets the usual "no HID fallback" for taps, swipes and a finger, at once:
-    /// not an orientation error after a screenshot (iPad mini 5, iPadOS 26: "turn it to portrait")
+    /// A device below iOS 27 can't be controlled: taps, swipes and a finger say so at once, not an orientation error
+    /// after a screenshot
     #[tokio::test]
-    async fn no_hid_fallback_is_said_before_any_orientation_check() {
-        let d = crate::core::tests::test_daemon("no-hid-touch");
+    async fn a_too_old_ios_is_said_before_any_orientation_check() {
+        let d = crate::core::tests::test_daemon("too-old-ios-touch");
         let mut g = d.inner.lock().await;
         g.conn.info = Some(ictl_device::DeviceInfo { product_version: "26.7.3".into(), ..Default::default() });
-        g.conn.state = crate::machine::DeviceState::WdaStarting { last_error: None };
-        let down = |e: &str| e.contains("没有 HID 后备路线") || e.contains("no HID fallback");
+        g.conn.state = crate::machine::DeviceState::NeedsNewerIos { version: "26.7.3".into() };
+        let too_old = |e: &str| e.contains("iOS 27");
         let tap = d.tap(&mut g, 20., 50., 1, None).await.unwrap_err().to_string();
-        assert!(down(&tap), "{tap}");
+        assert!(too_old(&tap), "{tap}");
         let swipe = d
             .swipe(&mut g, Stroke { from: (20., 50.), to: (20., 300.), seconds: 0.3, hold: 0.0 }, None, false)
             .await
             .unwrap_err()
             .to_string();
-        assert!(down(&swipe), "{swipe}");
-        // a finger: the same, and the page may still send the whole gesture once WDA is back
+        assert!(too_old(&swipe), "{swipe}");
         match d.touch(&mut g, TouchPhase::Down, 20., 50., None).await {
-            Err(Response::Error { message, retry_as_gesture: true, .. }) => assert!(down(&message), "{message}"),
+            Err(Response::Error { message, .. }) => assert!(too_old(&message), "{message}"),
             other => panic!("{other:?}"),
         }
         assert!(g.session.hid.touch_rotation.is_none());
@@ -1605,41 +1604,5 @@ mod tests {
 
         mux_task.abort();
         lockdown_task.abort();
-    }
-
-    #[tokio::test]
-    async fn status_omits_hid_fallback_hint_when_device_lacks_hid() {
-        let d = crate::core::tests::test_daemon("status-hid-hint");
-        let mut g = d.inner.lock().await;
-        g.conn.state = crate::machine::DeviceState::WdaStarting { last_error: None };
-
-        // iOS 26.7.3 (Route::Unavailable): must NOT append iOS 27 HID pasteboard fallback hint.
-        g.conn.info = Some(ictl_device::DeviceInfo { product_version: "26.7.3".into(), ..Default::default() });
-        let (txt_ios26, _) = ictl_l10n::scope(ictl_l10n::Lang::En, d.status(&mut g)).await;
-        assert!(txt_ios26.contains("has no HID fallback"), "{txt_ios26}");
-        assert!(
-            !txt_ios26.contains("Allow Paste") && !txt_ios26.contains("pasted through the pasteboard"),
-            "{txt_ios26}"
-        );
-
-        // iOS 27.2.1 forced to WDA backend (Route::Hid while WDA starting): MUST include needs_wda() hint.
-        let dir = tempfile::tempdir().unwrap();
-        let mut cfg = crate::config::Config::for_test(dir.path());
-        cfg.ios_backend = crate::config::IosBackend::Wda;
-        let d_wda = Daemon::new(cfg);
-        let mut g_wda = d_wda.inner.lock().await;
-        g_wda.conn.state = crate::machine::DeviceState::WdaStarting { last_error: None };
-        g_wda.conn.info = Some(ictl_device::DeviceInfo { product_version: "27.2.1".into(), ..Default::default() });
-        let (txt_ios27, _) = ictl_l10n::scope(ictl_l10n::Lang::En, d_wda.status(&mut g_wda)).await;
-        assert!(txt_ios27.contains("Allow Paste"), "{txt_ios27}");
-
-        // Error formatting helper obeys hid_fallback too.
-        let err = WdaError::Unavailable(ictl_l10n::text!("断开了", "gone"));
-        ictl_l10n::with_lang(ictl_l10n::Lang::En, || {
-            let no_hid = wda_status_error_text(&err, false, "Daemon: Ready");
-            assert!(!no_hid.contains("Allow Paste"), "{no_hid}");
-            let with_hid = wda_status_error_text(&err, true, "Daemon: Ready");
-            assert!(with_hid.contains("Allow Paste"), "{with_hid}");
-        });
     }
 }

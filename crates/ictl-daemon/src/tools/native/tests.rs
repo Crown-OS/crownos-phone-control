@@ -259,8 +259,8 @@ fn overlay_only_system_alert_screen_reports_springboard_alert_without_app_elemen
     assert_eq!(tree.alert().map(|a| a.label.as_str()), Some("电量不足"));
 }
 
-fn info(version: &str) -> DeviceInfo {
-    DeviceInfo {
+fn info(version: &str) -> ictl_device::DeviceInfo {
+    ictl_device::DeviceInfo {
         udid: "u".into(),
         name: "n".into(),
         product_type: "iPhone16,2".into(),
@@ -269,13 +269,16 @@ fn info(version: &str) -> DeviceInfo {
 }
 
 #[test]
-fn ios_27_and_later_are_native_unless_wda_is_asked_for() {
-    assert!(native_for(IosBackend::Auto, Some(&info("27.2.1"))));
-    assert!(native_for(IosBackend::Native, Some(&info("28.0"))));
-    assert!(!native_for(IosBackend::Wda, Some(&info("27.2.1"))));
+fn only_ios_27_and_later_can_be_controlled() {
+    use crate::config::{drives_natively, ios_supported};
+    assert!(drives_natively(Some(&info("27.2.1"))));
+    assert!(drives_natively(Some(&info("28.0"))));
     // no HID below 27
-    assert!(!native_for(IosBackend::Native, Some(&info("26.7.3"))));
-    assert!(!native_for(IosBackend::Auto, None));
+    assert!(!drives_natively(Some(&info("26.7.3"))));
+    assert_eq!(ios_supported(Some(&info("26.7.3"))), Some(false));
+    // the version not read yet: neither driven nor refused
+    assert!(!drives_natively(None));
+    assert_eq!(ios_supported(None), None);
 }
 
 #[test]

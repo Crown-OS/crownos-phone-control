@@ -200,30 +200,6 @@ fn check_root(reported: &Path) -> anyhow::Result<PathBuf> {
     Ok(mine)
 }
 
-/// The anisette state is used by every instance once there are several: one of unknown origin first confirmed or
-/// provisioned again (docs/dev/multi-instance-plan.md 4.2, 10.4)
-fn check_anisette(root: &Path) -> anyhow::Result<()> {
-    use ictl_sign::account::OriginCheck;
-    match ictl_daemon::Config::from_env(root).account().anisette_origin() {
-        Ok(OriginCheck::Fresh | OriginCheck::Known) => Ok(()),
-        Ok(OriginCheck::Unknown) => bail!(
-            "{}",
-            ictl_l10n::tr!(
-                "账号的 anisette 状态是旧版本生成的，不知道来自哪个地址：先运行 iphone-control login --reprovision-anisette（确知就是现在配置的地址生成的，也可以 --confirm-anisette-origin）",
-                "The account's anisette state was made by an older version, from an address not recorded: run iphone-control login --reprovision-anisette first (or --confirm-anisette-origin if you know it came from the address configured now)"
-            )
-        ),
-        Ok(OriginCheck::Mismatch { recorded, configured }) => bail!(
-            "{}",
-            ictl_l10n::trf!(
-                "账号的 anisette 状态来自 {recorded}，现在配置的是 {configured}：先改回去，或者 login --reprovision-anisette",
-                "The account's anisette state came from {recorded}, the address configured now is {configured}: change it back, or run login --reprovision-anisette"
-            )
-        ),
-        Err(e) => Err(e.into()),
-    }
-}
-
 fn port_free(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
 }
@@ -332,7 +308,6 @@ async fn add(
             registry.display()
         )
     );
-    check_anisette(&root)?;
     let scan = instance::scan(&registry)?;
     if scan.registered.iter().any(|r| r.name == name) {
         bail!("{}", ictl_l10n::trf!("已经有实例 {name}", "There is an instance {name} already"));

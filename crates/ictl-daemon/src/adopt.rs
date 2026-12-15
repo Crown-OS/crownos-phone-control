@@ -19,7 +19,7 @@
 //! and drops the intent either way ([`consume_intents`]).
 
 use std::io;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -56,25 +56,9 @@ pub struct Record {
 
 impl Record {
     /// What it listens on: the phone's loopback, or its tunnel address. None: every interface (an older version's)
+    #[cfg(test)]
     pub fn address(&self) -> Option<IpAddr> {
-        if self.loopback { Some(Ipv4Addr::LOCALHOST.into()) } else { self.tunnel_address }
-    }
-
-    /// May be attached to: launched as this version does, with its creation identity known, and not to be ended.
-    /// Whether it listens where it is reached now is for the caller to check ([`Self::address`])
-    pub fn adoptable(&self) -> bool {
-        self.address().is_some()
-            && !self.cleanup_pending
-            && !self.legacy_pid_only
-            && self.executable.is_some()
-            && self.started.is_some()
-    }
-
-    /// Whether the process `pid`, with `executable` and its `started`, is the one recorded (creation identity)
-    pub fn proves(&self, pid: u64, executable: Option<&str>, started: Option<&str>) -> bool {
-        pid == self.pid
-            && self.executable.as_deref().is_some_and(|e| Some(e) == executable)
-            && self.started.as_deref().is_some_and(|s| Some(s) == started)
+        if self.loopback { Some(std::net::Ipv4Addr::LOCALHOST.into()) } else { self.tunnel_address }
     }
 }
 
@@ -202,70 +186,6 @@ pub fn add_intent(dir: &Path, udid: &str, i: &Intent) -> io::Result<()> {
     ictl_fs::write_atomic_in_existing(dir, &name, &data, 0o600)
 }
 
-/// The intents for `udid` consumed against `record`: one that still matches it (its generation and process) means
-/// the process is to be ended. Then the record is marked `cleanup_pending` on disk first, and only after that are the
-/// intents removed: cut short in between, the process is still ended later, never attached to again. One that
-/// doesn't match was overtaken (another instance wrote the record since) and is only dropped. Returns the record as
-/// it is now. Only with the device's lease held
-pub fn consume_intents(dir: &Path, udid: &str, record: Option<Record>) -> io::Result<Option<Record>> {
-    let Ok(u) = valid(udid) else { return Ok(record) };
-    let target: PathBuf = dir.components().collect();
-    match std::fs::symlink_metadata(&target) {
-        Ok(m) if m.file_type().is_symlink() => {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("refusing symlink adopt directory: {}", target.display()),
-            ));
-        }
-        Ok(m) if !m.file_type().is_dir() => return Ok(record),
-        Ok(_) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(record),
-        Err(e) => return Err(e),
-    }
-    let prefix = format!("{u}.intent-");
-    let entries = match std::fs::read_dir(&target) {
-        Ok(e) => e,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(record),
-        Err(e) => return Err(e),
-    };
-    let mut found = Vec::new();
-    let mut end = false;
-    for e in entries.flatten() {
-        let name = e.file_name();
-        let Some(name) = name.to_str() else { continue };
-        if !name.starts_with(&prefix) || !name.ends_with(".json") {
-            continue;
-        }
-        if !e.file_type().is_ok_and(|t| t.is_file()) {
-            continue;
-        }
-        let intent: Option<Intent> =
-            ictl_fs::read_no_follow(&e.path()).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        if let (Some(i), Some(r)) = (intent, &record) {
-            end |= i.generation == r.generation
-                && i.pid == r.pid
-                && i.bundle == r.bundle
-                && i.record_owner == r.owner_id
-                && i.started == r.started;
-        }
-        found.push(e.path());
-    }
-    let record = match record {
-        Some(r) if end && !r.cleanup_pending => Some(write(&target, udid, Record { cleanup_pending: true, ..r })?),
-        r => r,
-    };
-    let mut removed = false;
-    for p in found {
-        if std::fs::remove_file(p).is_ok() {
-            removed = true;
-        }
-    }
-    if removed {
-        let _ = ictl_fs::sync_dir(&target);
-    }
-    Ok(record)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,79 +204,6 @@ mod tests {
             cleanup_pending: false,
             legacy_pid_only: false,
         }
-    }
-
-    /// Each write moves the generation on; one to be cleaned up, or launched otherwise than this version does, isn't
-    /// attached to
-    #[test]
-    fn a_record_moves_on_and_says_whether_to_attach() {
-        let _tmp = tempfile::tempdir().unwrap();
-        let dir = _tmp.path().join("adopt");
-        assert_eq!(read(&dir, "aa").unwrap(), None);
-        let a = write(&dir, "aa", rec(10)).unwrap();
-        assert!(a.generation > 0);
-        let b = write(&dir, "AA", rec(11)).unwrap();
-        assert!(b.generation > a.generation, "the same device in either case");
-        // removed and written anew: never a generation of before
-        remove(&dir, "aa").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        let again = write(&dir, "aa", rec(11)).unwrap();
-        assert!(again.generation > b.generation, "not reused");
-        remove(&dir, "aa").unwrap();
-        let b = write(&dir, "AA", rec(11)).unwrap();
-        assert_eq!(read(&dir, "aa").unwrap(), Some(b.clone()));
-        assert!(!Record { cleanup_pending: true, ..b.clone() }.adoptable());
-        assert!(!Record { loopback: false, ..b.clone() }.adoptable());
-        // launched over Wi-Fi: listening on its tunnel address only
-        let wireless = Record { loopback: false, tunnel_address: Some("fd35:1::1".parse().unwrap()), ..b };
-        assert!(wireless.adoptable());
-        assert_eq!(wireless.address(), Some("fd35:1::1".parse().unwrap()));
-        remove(&dir, "aa").unwrap();
-        assert_eq!(read(&dir, "aa").unwrap(), None);
-        assert!(read(&dir, "../x").is_err());
-    }
-
-    /// An intent is acted on only while the record is the one it saw: the record is marked to be cleaned up before
-    /// the intent goes (cut short after, it isn't attached to again); overtaken (written again since), it is dropped
-    /// without ending anything; either way it is gone afterwards
-    #[test]
-    fn an_intent_marks_the_record_before_it_goes_and_an_overtaken_one_is_dropped() {
-        let _tmp = tempfile::tempdir().unwrap();
-        let dir = _tmp.path().join("adopt");
-        let seen = write(&dir, "aa", rec(10)).unwrap();
-        let intent = Intent {
-            owner_id: "default".into(),
-            generation: seen.generation,
-            pid: 10,
-            bundle: seen.bundle.clone(),
-            record_owner: seen.owner_id.clone(),
-            started: seen.started.clone(),
-        };
-        add_intent(&dir, "aa", &intent).unwrap();
-        let after = consume_intents(&dir, "AA", Some(seen.clone())).unwrap().unwrap();
-        assert!(after.cleanup_pending && !after.adoptable(), "to be ended");
-        assert_eq!(read(&dir, "aa").unwrap(), Some(after.clone()), "on disk");
-        assert_eq!(consume_intents(&dir, "aa", Some(after.clone())).unwrap(), Some(after), "consumed once");
-        add_intent(&dir, "aa", &intent).unwrap();
-        let newer = write(&dir, "aa", rec(12)).unwrap();
-        let kept = consume_intents(&dir, "aa", Some(newer.clone())).unwrap().unwrap();
-        assert!(!kept.cleanup_pending, "another instance took over meanwhile");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only the record is left");
-    }
-
-    /// The creation identity: the same pid and executable but another start (the phone restarted) isn't the process
-    /// recorded; a record without it (an older version's) is never attached to
-    #[test]
-    fn a_process_is_proved_by_its_start_too() {
-        let r = rec(10);
-        let exe = r.executable.clone();
-        assert!(r.adoptable());
-        assert!(r.proves(10, exe.as_deref(), Some("786000000.500000")));
-        assert!(!r.proves(10, exe.as_deref(), Some("786999999.000000")), "restarted: another process");
-        assert!(!r.proves(10, exe.as_deref(), None), "start not known");
-        assert!(!Record { started: None, ..r.clone() }.adoptable(), "moved over: no proof");
-        assert!(!Record { executable: None, ..r.clone() }.adoptable());
-        assert!(!Record { legacy_pid_only: true, ..r }.adoptable());
     }
 
     #[test]
@@ -450,91 +297,5 @@ mod tests {
         let normal_raw = std::fs::read_to_string(dir.join("00008130-00000000000000AA.json")).unwrap();
         assert!(!normal_raw.contains("legacy_pid_only"), "normal record must omit legacy_pid_only: {normal_raw}");
         assert!(!normal.legacy_pid_only);
-    }
-
-    #[test]
-    fn adopt_tightens_permissive_dir_syncs_removals_and_rejects_symlinks() {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-
-        let _tmp = tempfile::tempdir().unwrap();
-        let root = _tmp.path().to_path_buf();
-
-        // 1. Owned 0o775 directory is tightened to 0o700 and parent synced on write.
-        let wide = root.join("wda-adopt");
-        std::fs::create_dir(&wide).unwrap();
-        std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o775)).unwrap();
-        ictl_fs::take_synced_dirs();
-        let saved = write(&wide, "AA", rec(10)).unwrap();
-        assert_eq!(std::fs::symlink_metadata(&wide).unwrap().mode() & 0o777, 0o700);
-        let synced = ictl_fs::take_synced_dirs();
-        assert!(synced.contains(&root), "tightening must sync parent: {synced:?}");
-        assert!(synced.contains(&wide), "atomic write must sync adopt dir: {synced:?}");
-
-        // 2. remove() and consume_intents() sync the adopt directory via ictl-fs.
-        let intent = Intent {
-            owner_id: "default".into(),
-            generation: saved.generation,
-            pid: saved.pid,
-            bundle: saved.bundle.clone(),
-            record_owner: saved.owner_id.clone(),
-            started: saved.started.clone(),
-        };
-        add_intent(&wide, "AA", &intent).unwrap();
-        ictl_fs::take_synced_dirs();
-        let after = consume_intents(&wide, "AA", Some(saved)).unwrap().unwrap();
-        assert!(after.cleanup_pending);
-        let synced = ictl_fs::take_synced_dirs();
-        assert_eq!(
-            synced.iter().filter(|d| **d == wide).count(),
-            2,
-            "consume_intents must sync adopt dir both after marking cleanup_pending and after removing intents: {synced:?}"
-        );
-
-        // Removing an intent without rewriting the record must still sync the adopt directory.
-        add_intent(&wide, "AA", &intent).unwrap();
-        ictl_fs::take_synced_dirs();
-        assert_eq!(consume_intents(&wide, "AA", None).unwrap(), None);
-        let synced = ictl_fs::take_synced_dirs();
-        assert!(synced.contains(&wide), "consume_intents must sync adopt dir after deleting intent: {synced:?}");
-        // Follow-up with no intents left performs no redundant sync.
-        assert_eq!(consume_intents(&wide, "AA", None).unwrap(), None);
-        assert!(ictl_fs::take_synced_dirs().is_empty());
-
-        ictl_fs::take_synced_dirs();
-        remove(&wide, "AA").unwrap();
-        assert!(ictl_fs::take_synced_dirs().contains(&wide), "remove must sync adopt dir");
-
-        // 3. Symlink directory is refused on all operations; all() returns empty.
-        let link_dir = root.join("adopt-link");
-        symlink(&wide, &link_dir).unwrap();
-        assert_eq!(write(&link_dir, "BB", rec(20)).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(write_if_absent(&link_dir, "BB", rec(20)).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(add_intent(&link_dir, "BB", &intent).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(read(&link_dir, "BB").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(remove(&link_dir, "BB").unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(consume_intents(&link_dir, "BB", None).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
-        assert!(all(&link_dir).is_empty());
-
-        // 4. Symlink record and symlink intent inside a valid directory are not followed.
-        let outside = root.join("outside.json");
-        let rec_cc = write(&wide, "CC", rec(30)).unwrap();
-        std::fs::copy(wide.join("CC.json"), &outside).unwrap();
-        symlink(&outside, wide.join("DD.json")).unwrap();
-        assert!(read(&wide, "DD").is_err(), "read() must not follow symlink record");
-        assert_eq!(all(&wide), vec![("CC".into(), rec_cc.clone())], "all() must ignore symlink record");
-
-        let outside_intent = root.join("outside-intent.json");
-        let cc_intent = Intent {
-            owner_id: "default".into(),
-            generation: rec_cc.generation,
-            pid: rec_cc.pid,
-            bundle: rec_cc.bundle.clone(),
-            record_owner: rec_cc.owner_id.clone(),
-            started: rec_cc.started.clone(),
-        };
-        std::fs::write(&outside_intent, serde_json::to_vec(&cc_intent).unwrap()).unwrap();
-        symlink(&outside_intent, wide.join("CC.intent-evil-1.json")).unwrap();
-        let unchanged = consume_intents(&wide, "CC", Some(rec_cc.clone())).unwrap().unwrap();
-        assert!(!unchanged.cleanup_pending, "symlink intent must not be followed");
     }
 }

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use account::{login, passcode, read_line, read_secret};
+use account::{passcode, read_line, read_secret};
 use anyhow::bail;
 use bridge::wda_bridge;
 use clap::{Parser, Subcommand};
@@ -112,22 +112,6 @@ enum Command {
     Service {
         #[command(subcommand)]
         action: ServiceAction,
-    },
-    #[command(about = ictl_l10n::tr!("登录 Apple ID（密码和双重认证验证码只在这里输入）", "Sign in to the Apple ID (the password and two-factor code are only entered here)"))]
-    Login {
-        #[arg(help = ictl_l10n::tr!("Apple ID 邮箱；不给就交互输入", "Apple ID email; asked for interactively if not given"))]
-        email: Option<String>,
-        #[arg(long, conflicts_with_all = ["email", "confirm_anisette_origin"], help = ictl_l10n::tr!("不登录：丢掉 anisette 状态，用现在配置的地址重新生成（旧版本生成的状态没记来源，多实例下要先做这一步或 --confirm-anisette-origin）", "Don't sign in: discard the anisette state and make a new one with the address configured now (a state an older version made has no recorded origin; with several instances do this or --confirm-anisette-origin first)"))]
-        reprovision_anisette: bool,
-        #[arg(long, conflicts_with = "email", help = ictl_l10n::tr!("不登录：确认现在的 anisette 状态就是用现在配置的地址生成的，记下来（只在确知时用；拿不准就用 --reprovision-anisette）", "Don't sign in: confirm the anisette state was made with the address configured now, and record it (only if you know; otherwise use --reprovision-anisette)"))]
-        confirm_anisette_origin: bool,
-    },
-    #[command(about = ictl_l10n::tr!("立即签名并安装 WDA", "Sign and install WDA now"))]
-    Sign,
-    #[command(about = ictl_l10n::tr!("检查描述文件，快过期就重签；--force 立即重签", "Check the provisioning profile and re-sign if it expires soon; --force re-signs now"))]
-    Resign {
-        #[arg(long)]
-        force: bool,
     },
     #[command(about = ictl_l10n::tr!("设置/删除锁屏密码（自动解锁，默认关闭）", "Set or remove the passcode (auto-unlock, off by default)"))]
     Passcode {
@@ -490,9 +474,7 @@ async fn run(mut cli: Cli, named: Option<String>) -> anyhow::Result<()> {
     // ICTL_LOG 留空（配置文件里常见的 `ICTL_LOG=`）当作没设；原来空值会生成一个什么都不放行的过滤器
     let filter = env_nonempty(ictl_daemon::protocol::env::LOG)
         .and_then(|v| tracing_subscriber::EnvFilter::try_new(v).ok())
-        .unwrap_or_else(|| {
-            tracing_subscriber::EnvFilter::new(if quiet { "warn" } else { "info,idevice=warn,apple_codesign=warn" })
-        });
+        .unwrap_or_else(|| tracing_subscriber::EnvFilter::new(if quiet { "warn" } else { "info,idevice=warn" }));
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
@@ -557,11 +539,6 @@ async fn run(mut cli: Cli, named: Option<String>) -> anyhow::Result<()> {
             refuse_for_named(named.as_deref(), "instance")?;
             service_cmd(&cli.socket, &cli.data_dir, action).await
         }
-        Command::Login { reprovision_anisette: true, .. } => account::reprovision_anisette(&cli.data_dir).await,
-        Command::Login { confirm_anisette_origin: true, .. } => account::confirm_anisette_origin(&cli.data_dir).await,
-        Command::Login { email, .. } => login(&cli.data_dir, email).await,
-        Command::Sign => print_text(&cli.socket, Request::Resign { force: true }).await,
-        Command::Resign { force } => print_text(&cli.socket, Request::Resign { force }).await,
         Command::Passcode { action } => passcode(&cli.data_dir, &cli.socket, action).await,
         // the daemon looks the device up among those connected when it gets the request, not from a snapshot here
         Command::UnlockReset { device } => print_text(&cli.socket, Request::UnlockResetDevice { udid: device }).await,
@@ -579,13 +556,7 @@ async fn run(mut cli: Cli, named: Option<String>) -> anyhow::Result<()> {
                     // the tokens are every instance's
                     viewer_token(&ictl_daemon::Config::from_env(&cli.data_dir).root, &at, action, new)
                 }
-                None => {
-                    let signed_in: viewer::SignedInCheck = std::sync::Arc::new(|dir| {
-                        let account = client::account_dir(dir);
-                        Box::pin(async move { account.selected_email().await.is_ok() })
-                    });
-                    viewer::run(&cli.socket, &cli.data_dir, port, lan, &lan_hosts, &tls, mcp, signed_in).await
-                }
+                None => viewer::run(&cli.socket, &cli.data_dir, port, lan, &lan_hosts, &tls, mcp).await,
             }
         }
         Command::Task { url, ca, action } => task::run(&cli.socket, url, ca, action).await,

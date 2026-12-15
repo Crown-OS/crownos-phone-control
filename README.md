@@ -1,7 +1,9 @@
-> **CrownOS fork.** This fork never downloads Apple's Developer Disk Image. You take it from
-> your own copy of Xcode, one time: put the Xcode files in `~/Downloads/CrownOS-Xcode/` and run
-> `scripts/extract-ddi-from-xcode.py`. First check that the Xcode license allows your use.
-> See [docs/xcode-ddi.md](docs/xcode-ddi.md).
+> **CrownOS fork.** This fork controls **iOS 27 and later only**. It has no Apple ID sign-in, no
+> app signing and no WebDriverAgent, and it never downloads Apple's Developer Disk Image. You take
+> the disk image from your own copy of Xcode, one time: put the Xcode files in
+> `~/Downloads/CrownOS-Xcode/` and run `scripts/extract-ddi-from-xcode.py`. First check that the
+> Xcode license allows your use. See [docs/xcode-ddi.md](docs/xcode-ddi.md). Some pages of the
+> website and the design documents still describe the iOS 17–26 support of the original project.
 
 <div align="center">
   <a href="https://github.com/Derrors/iphone-control">
@@ -12,7 +14,7 @@
 
   <p>
     One Rust binary for Linux and macOS. Controls iPhones and iPads over USB or Wi-Fi.<br>
-    No Xcode, no paid developer account, no jailbreak. From iOS 27 on, no Apple ID either.
+    No paid developer account, no Apple ID, no jailbreak, nothing installed on the phone.
   </p>
 
   <p>
@@ -47,7 +49,7 @@ https://github.com/user-attachments/assets/c30c1eff-f016-4837-b8bc-9b90bc41b01a
   <img src="docs/images/features.svg" alt="Device control (core): native on iOS 27+, USB &amp; Wi-Fi control, 18 MCP tools &amp; batch, multi-device &amp; parallel, human in control, runs unattended. Access: on this machine, remotely. Control page (optional): 60 fps control page" width="900">
 </p>
 
-- **Nothing to install on the phone (iOS 27+).** The phone is controlled natively: its accessibility service reads the screen, HID sends touches and keys, and CoreDevice launches apps. It is ready in seconds. iOS 17–26 uses WebDriverAgent, which is signed with a free Apple ID and re-signed automatically before it expires.
+- **Nothing to install on the phone (iOS 27+).** The phone is controlled natively: its accessibility service reads the screen, HID sends touches and keys, and CoreDevice launches apps. It is ready in seconds.
 - **USB or Wi-Fi.** Run `wifi on` once over USB, then unplug. The same MCP session continues over Wi-Fi within seconds.
 - **Built for agents.** There are 18 MCP tools. Elements can be tapped by their text, and typed text is read back to check it. Any action can return the settled screen. `iphone_batch` runs up to 20 steps in one call.
 - **A person stays in charge.** You can pause, take over or redirect a running task. The agent has to wait for your approval before it pays, deletes or sends anything, and it can't approve its own task.
@@ -61,7 +63,7 @@ https://github.com/user-attachments/assets/c30c1eff-f016-4837-b8bc-9b90bc41b01a
 | --- | :---: | :---: | :---: | :---: |
 | Runs on Linux | ✅ | ❌ macOS to build WDA | ❌ | ❌ |
 | No Xcode or paid account | ✅ | ❌ | ✅ | ❌ |
-| Nothing installed on the phone | ✅ iOS 27+ | ❌ | ✅ | — |
+| Nothing installed on the phone | ✅ | ❌ | ✅ | — |
 | Real device over USB and Wi-Fi | ✅ | USB, mostly | Wi-Fi | `devicectl` only |
 | Several devices in parallel | ✅ | ⚠️ heavy setup | ❌ | Simulators only |
 | Live view and redirecting the agent mid-run | ✅ | ❌ | ⚠️ takes over the desktop | ❌ |
@@ -81,11 +83,9 @@ More in [Use cases & comparison](https://derrors.github.io/iphone-control/en/gui
 A background daemon owns the phone. AI clients on the same machine connect over stdio (`iphone-control mcp`). Other machines connect over HTTP MCP through the optional control page, or with `mcp --url`. The daemon keeps running when the control page is closed.
 
 > [!TIP]
-> **Use iOS 27 or later if you can.** You skip the Apple ID sign-in and signing, and there is no "Enable UI Automation" passcode after a reboot.
-
 ## Quick Start
 
-You need an iPhone or iPad on iOS 17 or later and a cable that carries **data**. You also need a Mac (macOS 11+) or a Linux machine (x86_64 or arm64). On iOS 26 and earlier you also need a free Apple ID; use one made just for this.
+You need an iPhone or iPad on iOS 27 or later and a cable that carries **data**. You also need a Mac (macOS 11+) or a Linux machine (x86_64 or arm64), and the Developer Disk Image from your own Xcode ([docs/xcode-ddi.md](docs/xcode-ddi.md)).
 
 **1. Install**
 
@@ -117,7 +117,7 @@ sudo apt install ./iphone-control_<version>_amd64.deb && systemctl --user enable
 iphone-control
 ```
 
-The guide walks you through pairing, Developer Mode, the background service and registering with Claude Code and Codex. On iOS 26 and earlier it also signs WebDriverAgent. Auto-unlock, alerts and Wi-Fi are optional steps. After the first run, the same command shows the status.
+The guide walks you through pairing, Developer Mode, the background service and registering with Claude Code and Codex. Auto-unlock, alerts and Wi-Fi are optional steps. After the first run, the same command shows the status.
 
 **3. Ask your agent**
 
@@ -176,7 +176,7 @@ For developers: [Architecture](docs/architecture.md) · [Decisions](docs/decisio
 
 ## Acknowledgements
 
-Built on [idevice](https://github.com/jkcoxson/idevice), [Impactor](https://github.com/claration/impactor) and [WebDriverAgent](https://github.com/appium/WebDriverAgent).
+A fork of [iphone-control](https://github.com/Derrors/iphone-control) by Derrors (MIT). Built on [idevice](https://github.com/jkcoxson/idevice).
 
 ## License
 

@@ -27,6 +27,7 @@ Object.assign(EN, {'版本详情':'Details','复制升级命令':'Copy upgrade c
 Object.assign(EN, { '正在换到 Wi-Fi':'Switching to Wi-Fi', '正在换到 USB':'Switching to USB', 'USB（Wi-Fi 也可用）':'USB (Wi-Fi also available)', '经 Wi-Fi':'via Wi-Fi' });
 Object.assign(EN, { '画面已连接 · 等待屏幕尺寸和方向，仅可观看':'Picture connected · waiting for screen dimensions and orientation (view only)', '没有收到设备画面，3 秒后自动重试。':'No picture received. Retrying in 3 seconds.' });
 Object.assign(EN, { '界面语言': 'Language', '没有可用的 AI': 'No AI available' });
+Object.assign(EN, { 'iOS 27 及以上': 'iOS 27 or later', '只能控制 iOS 27 及以上：请更新设备。': 'Only iOS 27 and later can be controlled: update the device.' });
 Object.assign(EN, {
   '你补充：': 'You added: ', '等 AI 下一步时送达': 'Reaches the AI at its next step', '已送达 AI': 'Delivered to the AI',
   '没送到：任务已结束': 'Not delivered: the task ended', '发给 AI': 'Send to the AI',

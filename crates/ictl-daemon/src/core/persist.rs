@@ -444,17 +444,6 @@ impl Persisted {
         self.wifi_blocked.insert(key)
     }
 
-    /// Records the latest resign outcome in structured format (legacy `last_resign` is no longer written).
-    pub(crate) fn record_resign(&mut self, at: u64, error: Option<String>) {
-        self.resign_result = Some(ResignRecord { at, error });
-        self.legacy_last_resign = None;
-    }
-
-    /// Latest resign outcome formatted in the active language.
-    pub(crate) fn last_resign_text(&self) -> Option<String> {
-        self.resign_result.as_ref().map(ResignRecord::display_text).or_else(|| self.legacy_last_resign.clone())
-    }
-
     /// Atomically persists `self` as pretty JSON to an existing directory with `0o600` permissions.
     pub(crate) fn try_save(&self, path: &Path) -> std::io::Result<()> {
         if self.save_blocked {
@@ -577,24 +566,4 @@ pub(crate) fn backup_corrupt_file(path: &Path) -> std::io::Result<std::path::Pat
         return Ok(fallback);
     }
     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not allocate unique .corrupt backup name"))
-}
-
-/// 从手机上的描述文件（原始内容）里挑 WDA 的：app-id 是「团队 ID.WDA Bundle ID」（不知道团队 ID 时只看 Bundle ID）、
-/// 设备列表里有这台手机，取最晚到期的那份。装过几次会留下几份，旧的过期了也还在
-pub(crate) fn wda_profile(
-    profiles: &[Vec<u8>],
-    team: Option<&str>,
-    bundle: &str,
-    udid: &str,
-) -> Option<ictl_sign::Profile> {
-    profiles
-        .iter()
-        .filter_map(|p| ictl_sign::Profile::parse(p))
-        .filter(|p| {
-            p.application_identifier
-                .split_once('.')
-                .is_some_and(|(t, b)| b == bundle && team.is_none_or(|team| t == team))
-                && p.devices.iter().any(|d| d.eq_ignore_ascii_case(udid))
-        })
-        .max_by_key(|p| p.expires)
 }

@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use ictl_device::{AppInfo, Device, DeviceError, DeviceInfo, Endpoint, Link, Rotation, ScreenSize, Tunnel};
 use ictl_unlock::UnlockConfig;
@@ -26,7 +26,6 @@ use crate::eventlog::EventLog;
 use crate::machine::{Backoff, DeviceState, Misses};
 use crate::notify::{self, Dedup, Event};
 use crate::protocol::{Delivery, FailureStage, Request, Response};
-use crate::supervise::StartOutcome;
 use crate::watchdog::Heartbeat;
 
 pub const TICK: Duration = Duration::from_secs(10);
@@ -50,13 +49,13 @@ pub(crate) use persist::backup_corrupt_file;
 pub(crate) mod tests;
 mod unlock;
 
-pub(crate) use dispatch::{TaskCheck, checks_endpoint, in_background};
+pub(crate) use dispatch::{checks_endpoint, in_background};
 pub use ictl_protocol::DaemonSnapshot as Snapshot;
 pub(crate) use ictl_protocol::{DisplayGeometry, Elsewhere, InstanceIdentity};
 pub use persist::DeviceProfile;
 #[cfg(test)]
 pub(crate) use persist::ResignRecord;
-pub(crate) use persist::{ButtonWays, Persisted, wda_profile};
+pub(crate) use persist::{ButtonWays, Persisted};
 
 /// 一次请求的附带条件（来自请求里的 [`ictl_protocol::CANCEL_ON_CLOSE`]、[`ictl_protocol::EXPECT_UDID`]）
 #[derive(Default)]
@@ -124,10 +123,6 @@ pub(crate) struct PerDevice {
     pub display_verified_at: Option<Instant>,
     /// 这台手机上的 WDA 描述文件
     pub device_profile: DeviceProfile,
-    /// 那份描述文件里没有本机签名私钥的证书（Some(true)）：WDA 是别的机器、旧的数据目录签的，或本机的证书是后来才
-    /// 新建的。这时 WDA 起不来多半是签它的证书被吊销了，用本机的证书重签就好（[`Daemon::heal_certificate`]）。
-    /// None：不知道（没读到描述文件、本机还没签过名）
-    pub foreign_wda: Option<bool>,
     /// 最近一次由 WDA 或 SpringBoard 确认的界面旋转及读取时间。只在短暂掉线时给 HID 使用，不持久化。
     /// 模块私有：外部只读（[`Self::last_rotation`]），写入一律经 [`Daemon::observe_rotation`] /
     /// [`Daemon::record_display_sample`]，确保新方向与已发布 `display` 冲突时立刻作废旧视图令牌。
@@ -147,9 +142,6 @@ pub(crate) struct PerDevice {
     pub pending_paste: Option<(Instant, ictl_device::PendingRestore)>,
     /// 原生控制：`axauditd` 重启冷却状态（区分超时不应答与空树，见 [`AxRestartCooldown`]）
     pub ax_restart: AxRestartCooldown,
-    /// Whether taking over the WDA another instance left on this device was tried ([`Daemon::take_over_wda`]): once
-    /// per device connection
-    pub wda_takeover_tried: bool,
     /// How long the request being handled spent unlocking the phone first ([`Daemon::ensure_unlocked`]); taken by
     /// [`Daemon::dispatch`], which says so in the answer
     pub unlocked: Option<Duration>,
@@ -412,8 +404,6 @@ pub(crate) struct SessionState {
     pub tunnel: Option<Tunnel>,
     pub runner: Option<WdaRunner>,
     pub wda: Option<WdaClient<DeviceTransport>>,
-    /// 后台启动 WDA 的任务（含挂开发者镜像），巡检里收结果
-    pub starting: Option<JoinHandle<StartOutcome>>,
     /// 原生控制：后台挂开发者镜像（结果：挂上的版本，已挂载为 None；失败时带上「是不是挂载这一步」）
     pub preparing: Option<JoinHandle<Prepared>>,
     pub wda_misses: Misses,
@@ -480,12 +470,6 @@ impl SessionCaches {
 /// Background signing health, automatic re-signing cadence, and notification deduplication.
 pub(crate) struct UpkeepState {
     pub dedup: Dedup,
-    /// 各设备证书自愈冷却截止时刻（按大写 UDID，换设备、重插也记着）：拿到确定结论（证书健康或决定重签）后冷却
-    /// [`crate::supervise::resign::CERT_HEAL_EVERY`]，联网查不到时短冷却 [`crate::supervise::resign::CERT_HEAL_RETRY_AFTER_UNKNOWN`]
-    pub cert_heals: HashMap<String, Instant>,
-    /// 本机的签名证书还在不在团队里，和查的时间（会话检查、自动重签前联网查；doctor 显示它，不在持锁时联网）
-    pub own_cert: Option<(Instant, bool)>,
-    pub next_resign: Instant,
 }
 
 pub(crate) struct Inner {
@@ -539,12 +523,6 @@ pub struct Daemon {
     pub(crate) boot_id: String,
     /// Work on the device without the device lock, and switching devices ([`crate::admission`])
     pub(crate) gate: Arc<crate::admission::Gate>,
-    /// A re-signing/install thread is currently running (cleared via RAII [`crate::supervise::resign::ResignGuard`],
-    /// even if the requesting future is cancelled or the blocking task panics).
-    pub(crate) resigning: Arc<std::sync::atomic::AtomicBool>,
-    /// Devices with an in-flight `heal_certificate` check/run (normalized uppercase UDID); deduplicates concurrent
-    /// heal tasks without burning the 6-hour `cert_heals` cooldown before a re-sign is actually initiated.
-    pub(crate) cert_healing: std::sync::Mutex<HashSet<String>>,
     /// Held while the selected device changes, and while a task is opened (docs/dev/multi-instance-plan.md 4.1):
     /// private to [`locks`] so callers only acquire it through the `select_latch -> inner` entry points.
     pub(super) select_lock: locks::SelectLock,
@@ -578,9 +556,6 @@ pub struct Daemon {
     /// without a real Web Inspector device.
     #[cfg(test)]
     pub(crate) test_web_eval: std::sync::Mutex<Option<TestWebEvalHook>>,
-    /// Test-only interceptor for `Daemon::check_own_certificate` so cert-heal cooldown tests run without network calls.
-    #[cfg(test)]
-    pub(crate) test_check_own_cert: std::sync::Mutex<Option<TestCheckOwnCertHook>>,
     /// Test-only notifier fired right before `select_admitted` awaits `select_latch`.
     #[cfg(test)]
     pub(crate) test_select_entering_latch: std::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
@@ -595,9 +570,6 @@ pub struct Daemon {
 #[cfg(test)]
 pub(crate) type TestWebEvalHook =
     Arc<dyn Fn(&str, &str, Option<&str>) -> Result<String, crate::web::EvalError> + Send + Sync>;
-
-#[cfg(test)]
-pub(crate) type TestCheckOwnCertHook = Arc<dyn Fn() -> Option<bool> + Send + Sync>;
 
 #[cfg(test)]
 pub(crate) type TestInterfaceRotationHook = Arc<dyn Fn() -> Option<Rotation> + Send + Sync>;
@@ -725,21 +697,6 @@ pub(crate) async fn close_tunnel_only(g: &mut Inner) {
         None => false,
     };
     hid_closed(g, confirmed, contact);
-}
-
-/// Aborts or reaps a background WDA start task, closing any `Tunnel` it already returned so its TUN adapter shuts down
-/// cleanly. When `wait` is true (caller does not hold `self.inner`), awaits the aborted handle as well.
-pub(crate) async fn close_starting(h: tokio::task::JoinHandle<crate::supervise::StartOutcome>, wait: bool) {
-    if h.is_finished() || wait {
-        if !h.is_finished() {
-            h.abort();
-        }
-        if let Ok(crate::supervise::StartOutcome::Ready { tunnel: Some(t), .. }) = h.await {
-            Box::pin(t.close()).await;
-        }
-    } else {
-        h.abort();
-    }
 }
 
 /// Aborts or reaps a background native-prepare task, closing any `Tunnel` it already returned.
@@ -894,7 +851,6 @@ impl Daemon {
                 tunnel: None,
                 runner: None,
                 wda: None,
-                starting: None,
                 preparing: None,
                 wda_misses: Misses::default(),
                 backoff: Backoff::default(),
@@ -909,10 +865,7 @@ impl Daemon {
             cache: SessionCaches::default(),
             upkeep: UpkeepState {
                 dedup: Dedup::default(),
-                cert_heals: HashMap::new(),
-                own_cert: None,
                 // 启动一分钟后再做第一次重签检查和会话验证，先让设备就绪
-                next_resign: now + Duration::from_secs(60),
             },
         };
         let first = Snapshot {
@@ -969,8 +922,6 @@ impl Daemon {
             maintenance_err_logged: std::sync::Mutex::new(None),
             boot_id: uuid::Uuid::new_v4().to_string(),
             gate: Arc::default(),
-            resigning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            cert_healing: std::sync::Mutex::new(HashSet::new()),
             select_lock: locks::SelectLock::default(),
             claimer: Arc::default(),
             probes: Arc::new(tokio::sync::Semaphore::new(crate::devices::PROBES_AT_ONCE)),
@@ -989,7 +940,6 @@ impl Daemon {
             #[cfg(test)]
             test_web_eval: std::sync::Mutex::new(None),
             #[cfg(test)]
-            test_check_own_cert: std::sync::Mutex::new(None),
             #[cfg(test)]
             test_select_entering_latch: std::sync::Mutex::new(None),
             #[cfg(test)]
@@ -1001,11 +951,6 @@ impl Daemon {
 
     pub(crate) fn endpoint_id(&self) -> String {
         format!("{}:{}", self.boot_id, self.gate.generation())
-    }
-
-    /// Whether a background re-signing/install thread is currently active.
-    pub(crate) fn is_resigning(&self) -> bool {
-        self.resigning.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// No request, task observation or detached work on the old attachment may cross this boundary.
@@ -1070,14 +1015,9 @@ impl Daemon {
 
     pub(crate) fn set_state(&self, g: &mut Inner, s: DeviceState) {
         // Once the new endpoint is ready, fails with a visible error, or needs user intervention, clear handoff.
-        if !matches!(
-            s,
-            DeviceState::Absent
-                | DeviceState::Preparing { last_error: None }
-                | DeviceState::WdaStarting { last_error: None }
-        ) {
+        if !matches!(s, DeviceState::Absent | DeviceState::Preparing { last_error: None }) {
             let ended_handoff = g.conn.finish_handoff(&self.gate);
-            // A non-handoff transition to `Ready` (e.g. `Preparing` / `WdaStarting` -> `Ready`) happens on the
+            // A non-handoff transition to `Ready` (e.g. `Preparing` -> `Ready`) happens on the
             // same attachment: `endpoint_id()` intentionally stays unchanged so queued actions remain valid, while
             // `connected_at` still refreshes for `doctor`'s 10 s sustained-connectivity check.
             if ended_handoff || (s == DeviceState::Ready && s != g.conn.state) {
@@ -1093,39 +1033,6 @@ impl Daemon {
 
     pub(crate) fn state_describe(&self, g: &Inner) -> String {
         g.conn.state.describe()
-    }
-
-    /// 重读这台手机上的 WDA 描述文件（misagent，一次约几十毫秒）
-    pub(crate) async fn refresh_device_profile(&self, g: &mut Inner) {
-        let Some(d) = g.conn.device().cloned() else {
-            g.dev.device_profile = DeviceProfile::NotChecked;
-            return;
-        };
-        let Some(bundle) = g.persisted.wda_bundle.clone() else {
-            g.dev.device_profile = DeviceProfile::Missing;
-            return;
-        };
-        g.dev.foreign_wda = None;
-        g.dev.device_profile = match d.installed_profiles().await {
-            Ok(ps) => match wda_profile(&ps, g.persisted.team_id.as_deref(), &bundle, &d.udid) {
-                Some(p) => {
-                    let keys = self.account().local_public_keys();
-                    g.dev.foreign_wda = (!keys.is_empty()).then(|| !p.signed_with_any(&keys));
-                    DeviceProfile::Expires(p.expires.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs())
-                }
-                None => DeviceProfile::Missing,
-            },
-            Err(e) => {
-                tracing::warn!(
-                    "{}",
-                    ictl_l10n::log_trf!(
-                        "读手机上的描述文件失败，按签名记录算：{e}",
-                        "Reading the provisioning profiles on the phone failed, going by the signing record: {e}"
-                    )
-                );
-                DeviceProfile::Unknown(e.to_string())
-            }
-        };
     }
 
     /// Single write entry point for live interface rotation observations outside a full `(size, rotation)` display
@@ -1236,9 +1143,6 @@ impl Daemon {
 
     /// 丢掉整个会话：runner、WDA 客户端、正在后台启动的任务、隧道（先停 HID 媒体流）
     pub(crate) async fn drop_session(&self, g: &mut Inner) {
-        if let Some(h) = g.session.starting.take() {
-            close_starting(h, false).await;
-        }
         if let Some(h) = g.session.preparing.take() {
             close_preparing(h, false).await;
         }
@@ -1257,7 +1161,7 @@ impl Daemon {
         self.clear_wda_session(g);
         close_tunnel_only(g).await;
         if g.conn.state == DeviceState::Ready {
-            self.set_state(g, DeviceState::WdaStarting { last_error: None });
+            self.set_state(g, DeviceState::Preparing { last_error: None });
         }
         self.wake.notify_one();
     }
@@ -1330,10 +1234,6 @@ impl Daemon {
                 After::None => Route::Unavailable,
             },
         }
-    }
-
-    pub(crate) fn account(&self) -> ictl_sign::AccountDir {
-        self.cfg.account()
     }
 
     /// The device being controlled, from the last published snapshot (no lock)

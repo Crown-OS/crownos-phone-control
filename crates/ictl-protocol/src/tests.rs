@@ -330,7 +330,6 @@ fn all_request_variant_samples() -> Vec<Request> {
         },
         Request::Daemon,
         Request::Doctor,
-        Request::Resign { force: true },
         Request::UnlockReset,
         Request::UnlockResetDevice { udid: Some("PHONE-1".into()) },
         Request::SetupStep { udid: "PHONE-1".into(), step: SetupStepKind::PairStatus },
@@ -399,7 +398,6 @@ fn all_request_variants_keep_stable_wire_op_names() {
             Request::WaitForDisappearance { .. } => "wait_for_disappearance",
             Request::Daemon => "daemon",
             Request::Doctor => "doctor",
-            Request::Resign { .. } => "resign",
             Request::UnlockReset => "unlock_reset",
             Request::UnlockResetDevice { .. } => "unlock_reset_device",
             Request::SetupStep { .. } => "setup_step",
@@ -441,7 +439,7 @@ fn all_request_variants_keep_stable_wire_op_names() {
         let roundtrip: Request = serde_json::from_str(&wire).unwrap();
         assert_eq!(&roundtrip, req, "round-trip mismatch for op={want_op}");
     }
-    assert_eq!(ops.len(), 52, "update golden test list whenever Request variants change");
+    assert_eq!(ops.len(), 51, "update golden test list whenever Request variants change");
 }
 
 #[test]
@@ -1068,7 +1066,7 @@ fn all_request_variants_round_trip_through_envelope_with_all_meta_fields() {
     };
 
     let cases = all_request_variant_samples();
-    assert_eq!(cases.len(), 52);
+    assert_eq!(cases.len(), 51);
 
     for req in cases {
         let env = RequestEnvelope::new(req.clone(), full_meta.clone());

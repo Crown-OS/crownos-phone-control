@@ -32,7 +32,6 @@ mod switch;
 mod tools;
 mod watch;
 mod watchdog;
-mod wda_pkg;
 mod web;
 mod wifi;
 /// Wi-Fi control needs iOS 17 or later (the CoreDevice tunnel), for `setup` to ask only then
@@ -221,8 +220,6 @@ async fn serve(cfg: Config, listener: tokio::net::UnixListener) -> anyhow::Resul
     }
     watchdog::spawn(daemon.heartbeat.clone(), daemon.log.clone(), run_state.clone());
     let watcher = watch::spawn(daemon.wake.clone(), daemon.mux_session.clone());
-    // the daily Apple ID session check, led by one instance for all (`supervise::session`)
-    let sessions = tokio::task::spawn_local(daemon.clone().lead_session_checks());
 
     let mut tick = tokio::time::interval(core::TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -312,8 +309,6 @@ async fn serve(cfg: Config, listener: tokio::net::UnixListener) -> anyhow::Resul
     watcher.abort();
     let _ = watcher.await;
     // a check under way keeps the leader's lock in its own thread until it ends
-    sessions.abort();
-    let _ = sessions.await;
     if let Some((t, _)) = ticking {
         t.abort();
         let _ = t.await;
@@ -1028,28 +1023,6 @@ mod tests {
         assert!(
             parse_request(br#"{"op":"on_endpoint","endpoint":"boot:5","request":{"op":"screen_stream"}}"#).is_err()
         );
-    }
-
-    /// `Resign` names its device with the top-level `expect_udid` every request has (taken off before the request is
-    /// read, so a field of its own would always be empty): another device being controlled refuses it before anything
-    /// is registered or signed (docs/dev/multi-instance-plan.md 4.5)
-    #[tokio::test]
-    async fn a_resign_for_another_device_is_refused_before_signing() {
-        let d = core::tests::test_daemon("resign-expect");
-        let usb = ictl_device::UsbDevice { udid: "00008130-00000000000000AA".into(), device_id: 1 };
-        d.inner.lock().await.conn.set_device_for_test(Some(ictl_device::Device::from_usb(&usb)));
-        let (req, _, ctx, _) =
-            parse_request(br#"{"op":"resign","force":true,"expect_udid":"00008020-00000000000000BB"}"#).unwrap();
-        assert_eq!(req, protocol::Request::Resign { force: true });
-        let r = d.handle(req, std::time::Instant::now(), ctx).await;
-        assert!(
-            matches!(&r, protocol::Response::Error { message, .. } if message.contains("00008020-00000000000000BB")),
-            "{r:?}"
-        );
-        assert!(!d.is_resigning(), "never started");
-        d.log.flush();
-        let log = std::fs::read_to_string(d.path().join("logs/daemon.log")).unwrap_or_default();
-        assert!(!log.contains("开始重签") && !log.contains("Re-signing started"), "{log}");
     }
 
     #[test]

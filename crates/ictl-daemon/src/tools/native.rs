@@ -13,18 +13,10 @@ mod unlock;
 #[cfg(test)]
 mod tests;
 
-use ictl_device::DeviceInfo;
-
 use super::observe;
 use super::*;
-use crate::config::IosBackend;
 
 pub(crate) use ax::AX_WAIT;
-
-/// See [`IosBackend::drives_natively`]
-fn native_for(backend: IosBackend, info: Option<&DeviceInfo>) -> bool {
-    backend.drives_natively(info)
-}
 
 /// Shared leave operations for [`close_ax_and_leave`]: close the open `remoteAXService` session before a leave action
 /// (`Home`, bottom-edge swipe-up, `launch_app`, `open_url`) and wait out the post-leave quiet window before AX may
@@ -179,9 +171,9 @@ impl TunnelCall for SignalCall {
 }
 
 impl Daemon {
-    /// The current phone is driven natively (no WDA): see [`native_for`]
+    /// The current phone can be controlled: iOS 27 and later ([`crate::config::drives_natively`])
     pub(crate) fn native(&self, g: &Inner) -> bool {
-        native_for(self.cfg.ios_backend, g.conn.info.as_ref())
+        crate::config::drives_natively(g.conn.info.as_ref())
     }
 
     /// Closes the cached `remoteAXService` session if a tunnel is open, without tearing down the tunnel itself.

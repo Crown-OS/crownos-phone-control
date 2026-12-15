@@ -41,9 +41,7 @@ impl Daemon {
             ))
             .with_failure(Delivery::NotSent, FailureStage::Preflight);
         }
-        if ctx.task.is_some()
-            && (req.is_device_action() || ictl_tasks::observes(&req) || matches!(req, Request::Resign { .. }))
-            && ctx.expect_endpoint.is_none()
+        if ctx.task.is_some() && (req.is_device_action() || ictl_tasks::observes(&req)) && ctx.expect_endpoint.is_none()
         {
             ctx.expect_endpoint = Some(self.endpoint_id());
         }
@@ -394,21 +392,6 @@ impl Daemon {
                 let Request::SelectDevice { device, source } = &req else { unreachable!("lane") };
                 return self.select_admitted(device, source.as_deref(), &req, queued_at, &mut ctx).await;
             }
-            // 重签自己分段持锁：签名、安装要几十秒，期间不挡住别的请求
-            Lane::Resign => {
-                let Request::Resign { force } = req else { unreachable!("lane") };
-                return self
-                    .resign_admitted(
-                        force,
-                        ctx.expect_udid.as_deref(),
-                        ctx.expect_endpoint.as_deref(),
-                        &req,
-                        admission,
-                        &mut queued_at,
-                        &mut ctx.gone,
-                    )
-                    .await;
-            }
             // Web Inspector talks to the page, not to WDA: its own lock, the device lock only to look up the device
             Lane::Web => {
                 // a scoped task: the app that shows the page must be in its scope, whatever is in front
@@ -676,11 +659,6 @@ impl Daemon {
         // 改变界面的操作做完后缓存的元素树就作废；只有调用方声明「不改变布局」的按名字点击（max_age_ms > 0）保留
         let keeps_cache = matches!(req, Request::TapElement { max_age_ms, .. } if max_age_ms > 0);
         let invalidates = req.is_device_action() && !keeps_cache;
-        // WDA 卡死（经 XCTest 的请求接连没有应答）：先重启它，这个请求按 WDA 正在启动处理。工具调用接连不断时巡检抢不到设备，
-        // 等不到它来重启
-        if g.session.wda.as_ref().is_some_and(|w| w.stalled()) {
-            self.restart_stalled_wda(g).await;
-        }
         let mut caller_cancelled = false;
         let mut may_continue = |req: &Request| {
             if caller_cancelled {
@@ -893,7 +871,6 @@ impl Daemon {
                 self.app_logs(g, &process, &grep, Duration::from_secs(since_secs), limit, errors_only).await
             }
             Request::Daemon
-            | Request::Resign { .. }
             | Request::InstallApp { .. }
             | Request::Doctor
             | Request::CrashReports { .. }
@@ -928,7 +905,6 @@ pub(super) enum Lane {
     /// `status`'s snapshot: no lock
     Snapshot,
     /// re-signing takes the device lock in short steps
-    Resign,
     /// the Web Inspector connection's own lock
     Web,
     /// no device lock; installs queue among themselves
@@ -950,7 +926,6 @@ pub(super) enum Lane {
 pub(super) fn lane(req: &Request) -> Lane {
     match req {
         Request::Daemon => Lane::Snapshot,
-        Request::Resign { .. } => Lane::Resign,
         Request::WebTargets | Request::WebEval { .. } => Lane::Web,
         Request::InstallApp { .. } => Lane::Install,
         Request::Doctor => Lane::Doctor,

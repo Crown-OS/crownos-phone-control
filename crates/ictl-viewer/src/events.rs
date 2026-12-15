@@ -29,8 +29,6 @@ const STALE_AFTER: Duration = Duration::from_secs(5);
 const TASKS_SAMPLE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Independent bound for background `/api/status` probes (never blocks the core daemon health cadence).
 const STATUS_SAMPLE_TIMEOUT: Duration = Duration::from_secs(2);
-/// Independent bound for background signing-account checks (never blocks the core daemon health cadence).
-const SIGNED_IN_SAMPLE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Sample `/api/status` (which touches the phone via the background lane) every N snapshot rounds unless state changed.
 const STATUS_EVERY_ROUNDS: u32 = 5;
 const CHANNEL_CAP: usize = 32;
@@ -183,28 +181,6 @@ impl StateCache {
         }
         *slot = Some(data.clone());
         Some(StateEvent::plain(event, data))
-    }
-
-    /// Updates `signed_in` inside the cached `daemon` event (both Zh and En variants) without touching `last_ok_at`
-    /// or clearing `offline`.
-    pub(super) fn update_signed_in(&mut self, signed_in: bool) -> Option<StateEvent> {
-        if self.offline.is_some() {
-            return None;
-        }
-        let (raw_zh, raw_en) = self.daemon.as_ref()?;
-        let mut vz: Value = serde_json::from_str(raw_zh).ok()?;
-        let mut ve: Value = serde_json::from_str(raw_en).ok()?;
-        if vz.get("signed_in").and_then(Value::as_bool) == Some(signed_in)
-            && ve.get("signed_in").and_then(Value::as_bool) == Some(signed_in)
-        {
-            return None;
-        }
-        vz["signed_in"] = json!(signed_in);
-        ve["signed_in"] = json!(signed_in);
-        let zh = vz.to_string();
-        let en = ve.to_string();
-        self.daemon = Some((zh.clone(), en.clone()));
-        Some(StateEvent::localized("daemon", zh, en))
     }
 
     /// Marks the daemon unreachable, clears stale online snapshots so recovery emits a fresh full snapshot and new
@@ -447,12 +423,6 @@ impl StateHub {
         }
     }
 
-    fn publish_signed_in(&self, signed_in: bool) {
-        if let Some(changed) = self.cache.lock().unwrap_or_else(|p| p.into_inner()).update_signed_in(signed_in) {
-            let _ = self.tx.send(changed);
-        }
-    }
-
     fn publish_offline_err(&self, err: &anyhow::Error, timeout: Duration) {
         let (zh, en) = if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
         {
@@ -475,18 +445,17 @@ impl StateHub {
     }
 }
 
-/// Tracks optional non-blocking auxiliary probe tasks (`signed_in`, `tasks`, `status`) so they never block the core
+/// Tracks optional non-blocking auxiliary probe tasks (`tasks`, `status`) so they never block the core
 /// daemon health cadence and are always aborted on offline transitions or sampler shutdown.
 #[derive(Default)]
 struct AuxProbes {
-    signed_in: Option<JoinHandle<()>>,
     tasks: Option<JoinHandle<()>>,
     status: Option<JoinHandle<()>>,
 }
 
 impl AuxProbes {
     fn abort_all(&mut self) {
-        for slot in [&mut self.signed_in, &mut self.tasks, &mut self.status] {
+        for slot in [&mut self.tasks, &mut self.status] {
             if let Some(h) = slot.take() {
                 h.abort();
             }
@@ -504,7 +473,6 @@ async fn run_sampler(weak: Weak<Ctx>) {
     let mut round: u32 = 0;
     let mut prev_device_state: Option<(String, String, Option<String>)> = None;
     let online_epoch = Arc::new(AtomicU64::new(0));
-    let cached_signed_in = Arc::new(AtomicBool::new(false));
     let mut aux = AuxProbes::default();
     loop {
         let Some(ctx) = weak.upgrade() else {
@@ -530,14 +498,12 @@ async fn run_sampler(weak: Weak<Ctx>) {
         let sample_timeout = ctx.events.sample_timeout();
         let tasks_timeout = sample_timeout.min(TASKS_SAMPLE_TIMEOUT);
         let status_timeout = sample_timeout.min(STATUS_SAMPLE_TIMEOUT);
-        let signed_in_timeout = sample_timeout.min(SIGNED_IN_SAMPLE_TIMEOUT);
 
         let sleep_for = match crate::daemon_snapshot_timeout(&ctx.socket, sample_timeout).await {
             Ok(snap) => {
                 let cur_epoch = online_epoch.load(Ordering::SeqCst);
-                let signed_in = cached_signed_in.load(Ordering::SeqCst);
                 let info = api::info_from_snapshot(&ctx, &snap);
-                let (daemon_zh, daemon_en) = both_langs(|| api::daemon_from_snapshot_sync(&snap, signed_in));
+                let (daemon_zh, daemon_en) = both_langs(|| api::daemon_from_snapshot_sync(&snap));
                 let udid = info["udid"].as_str().unwrap_or_default().to_owned();
                 let hid = snap.device.as_ref().is_some_and(|d| d.major_version() >= 27);
                 let key = (
@@ -558,21 +524,6 @@ async fn run_sampler(weak: Weak<Ctx>) {
                     ctx.events.publish_core_snapshot(&udid, changed_identity, &info, &daemon_zh, &daemon_en);
                 if reset_status && let Some(h) = aux.status.take() {
                     h.abort();
-                }
-
-                // Refresh signing-account status asynchronously with its own timeout; never stalls daemon health.
-                if aux.signed_in.as_ref().is_none_or(JoinHandle::is_finished) {
-                    let ctx_bg = ctx.clone();
-                    let epoch_bg = online_epoch.clone();
-                    let flag_bg = cached_signed_in.clone();
-                    aux.signed_in = Some(tokio::spawn(async move {
-                        if let Some(val) = api::check_signed_in(&ctx_bg, signed_in_timeout).await {
-                            flag_bg.store(val, Ordering::SeqCst);
-                            if epoch_bg.load(Ordering::SeqCst) == cur_epoch {
-                                ctx_bg.events.publish_signed_in(val);
-                            }
-                        }
-                    }));
                 }
 
                 // Refresh task list asynchronously with its own timeout; never delays the next health tick.

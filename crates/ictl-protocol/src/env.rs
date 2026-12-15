@@ -37,8 +37,6 @@ pub struct Var {
 pub const UDID: &str = "IPHONE_UDID";
 pub const SCREEN_W: &str = "SCREEN_W";
 pub const SCREEN_H: &str = "SCREEN_H";
-pub const RESIGN_CHECK_HOURS: &str = "RESIGN_CHECK_HOURS";
-pub const RESIGN_MIN_DAYS: &str = "RESIGN_MIN_DAYS";
 pub const WIFI_HANDOFF_SECS: &str = "ICTL_WIFI_HANDOFF_SECS";
 /// Who finds Wi-Fi phones: `auto` (the default: this daemon on Linux, usbmuxd on macOS), `self`, `usbmuxd`
 pub const WIFI_DISCOVERY: &str = "ICTL_WIFI_DISCOVERY";
@@ -48,12 +46,9 @@ pub const OFFLINE_ALERT_MIN: &str = "OFFLINE_ALERT_MIN";
 pub const DATA_DIR: &str = "ICTL_DATA_DIR";
 pub const SOCKET: &str = "ICTL_SOCKET";
 pub const LOG: &str = "ICTL_LOG";
-pub const ANISETTE_URL: &str = "ICTL_ANISETTE_URL";
 pub const DDI_DIR: &str = "ICTL_DDI_DIR";
 pub const FFMPEG: &str = "ICTL_FFMPEG";
-pub const WDA_UNSIGNED: &str = "ICTL_WDA_UNSIGNED";
 /// How iOS 27 and later are driven: `auto` (the default: natively, without WDA), `native`, `wda`
-pub const IOS_BACKEND: &str = "ICTL_IOS_BACKEND";
 /// Read by `ictl_l10n` (below this crate), so its name is kept there
 pub const LANG: &str = ictl_l10n::ENV;
 pub const DEV_TOOLS: &str = "IPHONE_CONTROL_DEV_TOOLS";
@@ -108,8 +103,6 @@ pub const ALL: &[Var] = &[
     var(UDID, Kind::Setting, true),
     var(SCREEN_W, Kind::Setting, true),
     var(SCREEN_H, Kind::Setting, true),
-    var(RESIGN_CHECK_HOURS, Kind::Setting, true),
-    var(RESIGN_MIN_DAYS, Kind::Setting, true),
     var(WIFI_HANDOFF_SECS, Kind::Setting, false),
     var(WIFI_DISCOVERY, Kind::Setting, false),
     var(HID_IDLE_SECS, Kind::Setting, true),
@@ -117,11 +110,8 @@ pub const ALL: &[Var] = &[
     var(DATA_DIR, Kind::Setting, true),
     var(SOCKET, Kind::Setting, true),
     var(LOG, Kind::Setting, true),
-    var(ANISETTE_URL, Kind::Setting, true),
     var(DDI_DIR, Kind::Setting, true),
     var(FFMPEG, Kind::Setting, false),
-    var(WDA_UNSIGNED, Kind::Setting, true),
-    var(IOS_BACKEND, Kind::Setting, true),
     var(LANG, Kind::Setting, true),
     var(DEV_TOOLS, Kind::Setting, true),
     var(TG_BOT_TOKEN, Kind::Notify, true),
@@ -175,6 +165,36 @@ impl RemovedVar {
 /// Environment variables removed in earlier releases: non-empty values trigger a gentle notice in daemon startup logs
 /// and `doctor` instead of failing or being silently ignored.
 pub const REMOVED: &[RemovedVar] = &[
+    RemovedVar {
+        name: "ICTL_ANISETTE_URL",
+        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
+        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+    },
+    RemovedVar {
+        name: "ICTL_WDA_UNSIGNED",
+        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
+        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+    },
+    RemovedVar {
+        name: "RESIGN_CHECK_HOURS",
+        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
+        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+    },
+    RemovedVar {
+        name: "RESIGN_MIN_DAYS",
+        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
+        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+    },
+    RemovedVar {
+        name: "ICTL_IOS_BACKEND",
+        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
+        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+    },
+    RemovedVar {
+        name: "ICTL_DDI_URL",
+        reason_zh: "iOS 26 及以下的支持（WDA、Apple ID、签名）已移除，该项不再起作用",
+        reason_en: "support for iOS 26 and earlier (WDA, Apple ID, signing) was removed; this setting no longer has any effect",
+    },
     RemovedVar {
         name: "ICTL_WDA_DETACHED",
         reason_zh: "WDA 现已固定在后台启动，该项不再起作用",

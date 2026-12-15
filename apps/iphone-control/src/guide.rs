@@ -1,7 +1,7 @@
 //! The first-run guide: `iphone-control` with no arguments.
 //!
 //! Until setup has been completed once it walks the user through everything, one step at a time, in a terminal:
-//! language, proxy, the background service, the phone (pairing, Developer Mode, Apple ID, WebDriverAgent), the
+//! language, proxy, the background service, the phone (pairing, Developer Mode), the
 //! optional auto-unlock passcode and notifications, and registering the MCP server with Claude Code and Codex.
 //! Steps that are already done say so and move on, so it is safe to run again. Settings go to
 //! `~/.config/iphone-control/env` ([`crate::envfile`]); the daemon is restarted when they change.
@@ -111,8 +111,7 @@ async fn setup_inner(cli: &Cli, reconfigure: bool) -> anyhow::Result<()> {
         ictl_l10n::tr!("语言", "Language"),
         ictl_l10n::tr!("代理", "Proxy"),
         ictl_l10n::tr!("后台服务", "Background service"),
-        ictl_l10n::tr!("Apple ID（重新登录并重签 WDA）", "Apple ID (sign in again and re-sign WDA)"),
-        ictl_l10n::tr!("手机（配对、开发者模式、安装 WDA）", "Phone (pairing, Developer Mode, WDA)"),
+        ictl_l10n::tr!("手机（配对、开发者模式）", "Phone (pairing, Developer Mode)"),
         ictl_l10n::tr!("自动解锁密码", "Auto-unlock passcode"),
         ictl_l10n::tr!("通知", "Notifications"),
         ictl_l10n::tr!("注册 MCP（Claude Code、Codex）", "MCP registration (Claude Code, Codex)"),
@@ -136,20 +135,14 @@ async fn setup_inner(cli: &Cli, reconfigure: bool) -> anyhow::Result<()> {
         3 => reinstall_service(cli).await?,
         4 => {
             daemon(cli, false).await?;
-            crate::login(&cli.data_dir, None).await?;
-            println!("{}", ictl_l10n::tr!("用新的账号重签 WDA…", "Re-signing WDA with the account…"));
-            crate::client::print_text(&cli.socket, ictl_daemon::protocol::Request::Resign { force: true }).await?;
-        }
-        5 => {
-            daemon(cli, false).await?;
             let udid = crate::device_setup(cli).await?;
             offer_wifi(cli, udid).await?;
         }
-        6 => {
+        5 => {
             daemon(cli, false).await?;
             passcode(cli, true).await?;
         }
-        7 => {
+        6 => {
             notify_step(cli, &mut env, true).await?;
         }
         _ => register_mcp(cli, true)?,
@@ -299,8 +292,8 @@ fn proxy(env: &mut EnvFile, force: bool) -> anyhow::Result<bool> {
     println!(
         "{}",
         ictl_l10n::tr!(
-            "下载开发者镜像和 WebDriverAgent、登录 Apple ID、发通知都要访问外网；直连访问 GitHub 慢的话可以设代理。",
-            "Downloading the developer disk image and WebDriverAgent, signing in to the Apple ID and sending notifications go out to the internet; set a proxy if GitHub is slow to reach directly."
+            "发通知、检查更新要访问外网；直连慢的话可以设代理。",
+            "Sending notifications and checking for updates go out to the internet; set a proxy if a direct connection is slow."
         )
     );
     if !ask_yes(ictl_l10n::tr!("要用代理吗？", "Use a proxy?"), current.is_some())? {
@@ -384,8 +377,8 @@ async fn daemon(cli: &Cli, restart: bool) -> anyhow::Result<()> {
             println!(
                 "{}",
                 ictl_l10n::tr!(
-                    "  守护进程负责和手机保持连接，并在签名过期前自动重签。建议装成后台服务：登录后自动启动，崩溃后自动重启。",
-                    "  The daemon keeps the connection to the phone and re-signs before the signature expires. A background service is recommended: it starts at login and restarts after a crash."
+                    "  守护进程负责和手机保持连接。建议装成后台服务：登录后自动启动，崩溃后自动重启。",
+                    "  The daemon keeps the connection to the phone. A background service is recommended: it starts at login and restarts after a crash."
                 )
             );
             if ask_yes(ictl_l10n::tr!("  装成后台服务？", "  Set it up as a service?"), true)? {
@@ -476,8 +469,8 @@ fn notifications(env: &mut EnvFile, force: bool) -> anyhow::Result<(bool, Option
     println!(
         "{}",
         ictl_l10n::tr!(
-            "  重签失败、Apple ID 会话过期、手机离线、重启后要输密码时推送提醒。",
-            "  Alerts when re-signing fails, the Apple ID session expires, the phone goes offline or needs its passcode after a restart."
+            "  手机离线、重启后要输密码时推送提醒。",
+            "  Alerts when the phone goes offline or needs its passcode after a restart."
         )
     );
     if !force && (bark.is_some() || tg.is_some()) {

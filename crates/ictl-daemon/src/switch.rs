@@ -620,15 +620,11 @@ impl Daemon {
             }
             crate::admission::CloseError::ShuttingDown => crate::admission::switching(),
         })?;
-        let starting = g.session.starting.take();
         let preparing = g.session.preparing.take();
         let latch = g.release_inner();
         // 4. without the device lock: work let in may need it to finish
         self.gate.revoke_streams();
         // aborted, they end at their next await: waited for, and any completed tunnel is closed cleanly
-        if let Some(h) = starting {
-            crate::core::close_starting(h, true).await;
-        }
         if let Some(h) = preparing {
             crate::core::close_preparing(h, true).await;
         }
@@ -682,10 +678,10 @@ impl Daemon {
                 "; this device has no auto-unlock passcode, so unlock it by hand when locked (run iphone-control passcode set while it is connected)"
             )
         };
-        let wait = if self.cfg.ios_backend.drives_natively(Some(target)) {
+        let wait = if crate::config::drives_natively(Some(target)) {
             ictl_l10n::tr!("原生控制几秒就绪", "native control is ready in seconds")
         } else {
-            ictl_l10n::tr!("WDA 起来要 10~60 秒", "WDA takes 10-60 seconds to start")
+            ictl_l10n::tr!("只能控制 iOS 27 及以上", "only iOS 27 and later can be controlled")
         };
         ictl_l10n::trf!(
             "已切换到 {label},之后固定控制这台。状态:{};{wait},先用 iphone-control status 或 iphone_status 确认就绪{pin}",
@@ -812,7 +808,7 @@ mod tests {
         g.conn.set_device_for_test(Some(Device::from_endpoint(&Endpoint { link: Link::Wifi, ..usb(A, 2) })));
         g.conn.connected = vec![target.clone()];
         let install = d.gate.admit(Some(Long::Install)).unwrap();
-        let resign = d.gate.admit(Some(Long::Resign)).unwrap();
+        let long_work = d.gate.admit(Some(Long::Install)).unwrap();
         let stream = d.gate.admit(None).unwrap();
         let endpoint = d.endpoint_id();
 
@@ -829,7 +825,7 @@ mod tests {
         }
         drop(install);
         assert!(timeout(Duration::ZERO, d.wake.notified()).await.is_err(), "re-signing is still active");
-        drop(resign);
+        drop(long_work);
         timeout(Duration::ZERO, d.wake.notified()).await.expect("the last long pass wakes the supervisor");
 
         let (drained, ()) = tokio::join!(d.drain_for_handoff(g, &target), async {
@@ -995,14 +991,14 @@ mod tests {
     async fn work_on_a_device_let_go_of_keeps_its_lease_until_it_ends() {
         local(async {
             let d = controlling_a("hold-after-let-go").await;
-            let resign = d.gate.admit(Some(crate::admission::Long::Resign)).unwrap();
+            let long_work = d.gate.admit(Some(crate::admission::Long::Install)).unwrap();
             let mut g = d.inner.lock().await;
             d.let_go(&mut g).await;
             assert!(!free(&d, A), "still held by the re-signing");
             g.conn.connected = vec![usb(B, 2)];
             assert!(matches!(d.round_target(&mut g).await, crate::claim::Round::Offline));
             assert!(g.conn.lease().is_none(), "B isn't taken while A's work goes on");
-            drop(resign);
+            drop(long_work);
             assert!(free(&d, A));
             assert!(matches!(d.round_target(&mut g).await, crate::claim::Round::Device(u) if u.udid == B));
             drop(g);
@@ -1016,10 +1012,10 @@ mod tests {
     async fn a_switch_goes_back_when_work_on_the_old_device_goes_on() {
         local(async {
             let d = controlling_a("switch-busy").await;
-            let resign = d.gate.admit(Some(crate::admission::Long::Resign)).unwrap();
+            let long_work = d.gate.admit(Some(crate::admission::Long::Install)).unwrap();
             let e = d.select(B, &mut None).await.unwrap_err().to_string();
-            assert!(e.contains(crate::admission::Long::Resign.describe()), "{e}");
-            drop(resign);
+            assert!(e.contains(crate::admission::Long::Install.describe()), "{e}");
+            drop(long_work);
             let short = d.gate.admit(None).unwrap();
             let t = std::time::Instant::now();
             let e = d.select(B, &mut None).await.unwrap_err().to_string();

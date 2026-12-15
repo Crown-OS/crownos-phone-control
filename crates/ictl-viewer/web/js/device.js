@@ -2,18 +2,11 @@ const CHECKS = [
   { name: tr('USB 连接'), fail: ['Absent'], hint: tr('用 USB 连上设备，确认数据线能传数据。') },
   { name: tr('信任这台电脑'), fail: ['NeedsTrust'], hint: tr('运行 <code>iphone-control setup --reconfigure</code> 选「手机」，在设备上点「信任」。') },
   { name: tr('开发者模式'), fail: ['DeveloperModeOff'], hint: tr('在设备「设置 › 隐私与安全性 › 开发者模式」里打开，重启后确认。') },
-  { name: tr('WDA 已签名安装'), fail: ['NeedsSigning'], hint: tr('运行 <code>iphone-control sign</code>，用免费 Apple ID 签名并安装。'), action: 'sign' },
-  { name: tr('WDA 运行中'), fail: ['WdaStarting', 'NeedsUnlock', 'NeedsAutomationPin'], hint: '' }
-];
-/* 原生控制（iOS 27 起不用 WDA）：不签名、不启动 WDA，只挂开发者镜像、连无障碍服务 */
-const NATIVE_CHECKS = [...CHECKS.slice(0, 3),
+  { name: tr('iOS 27 及以上'), fail: ['NeedsNewerIos'], hint: tr('只能控制 iOS 27 及以上：请更新设备。') },
   { name: tr('开发者镜像、无障碍服务'), fail: ['Preparing', 'NeedsUnlock'], hint: '' }
 ];
-const STARTING_NO_HID = tr('正在挂开发者镜像、启动 WebDriverAgent，最长约 2 分钟。这台设备低于 iOS 27，没有 HID 后备，期间不能截图和操作。');
 const STARTING_HINT = {
-  WdaStarting: tr('正在挂开发者镜像、启动 WebDriverAgent，最长约 2 分钟。期间截图和点击会改走 HID 后备。'),
   NeedsUnlock: tr('设备重启后还没解锁过，需要在设备上手动解锁一次。'),
-  NeedsAutomationPin: tr('设备重启后首次启用 UI 自动化，请在设备上输入锁屏密码。'),
   Preparing: tr('正在挂开发者镜像、连接无障碍服务，通常几秒到半分钟。')
 };
 let statusTimerId = 0, statusSequence = 0;
@@ -66,13 +59,6 @@ async function loadDeviceState() {
     if (l.status === 'fulfilled') { S.devices = l.value.devices || []; S.devicesFixed = !!l.value.fixed; S.noAuto = !!l.value.no_auto; S.noSwitch = !!l.value.no_switch; S.devicesErr = ''; } else { S.devices = []; S.devicesErr = String(l.reason.message); }
   }
   renderDeviceStateUI();
-}
-/* 新设备上还没装 WDA：用已登录的 Apple ID 签名并安装，大约 1–2 分钟 */
-async function signWda() {
-  if (S.signing) return;
-  S.signing = true; renderFeed(); if (S.devTab === 'status') renderStatusPanel();
-  show(tr('正在签名并安装 WebDriverAgent，大约 1–2 分钟，保持手机解锁…'));
-  try { await act('/api/sign', {}); } finally { S.signing = false; await loadDeviceState(); }
 }
 function renderDevices() {
   if (S.mode === 'detecting') return;
@@ -182,20 +168,18 @@ function renderStatusPanel() {
   navigatorHTML('#nav-ids', ids.map(row => fact(row, true)).join(''));
 
   const error = S.connectionIssue || S.statusErr || S.devicesErr;
-  const allChecks = d?.state === 'Preparing' || s?.route === 'native' ? NATIVE_CHECKS : CHECKS;
+  const allChecks = CHECKS;
   const failAt = allChecks.findIndex(check => check.fail.includes(d?.state));
   const multiState = d?.state === 'ClaimedElsewhere' || d?.state === 'NeedsSelection';
   const checks = multiState ? [] : d?.state === 'Ready' ? allChecks : allChecks.slice(0, failAt + 1);
   const rows = checks.map((c,i) => {
     const issue = i === failAt;
-    const busy = issue && (d.state === 'WdaStarting' || d.state === 'Preparing');
-    const hint = issue && (c.hint || (busy && s?.route === 'none' ? STARTING_NO_HID : STARTING_HINT[d.state]));
+    const busy = issue && d.state === 'Preparing';
+    const hint = issue && (c.hint || STARTING_HINT[d.state]);
     const label = issue ? (busy ? tr('进行中') : tr('需要处理')) : tr('已完成');
-    const sign = issue && c.action === 'sign' && d.signed_in;
     return `<li>${icon(issue ? (busy ? 'loader' : 'info') : 'check', issue ? (busy ? 'spin' : '') : 'check-ok')}
       <div><span class="check-name">${c.name}<span class="sr-only">${tr('：')}${label}</span></span>
       ${hint ? `<span class="check-hint">${hint}</span>` : ''}
-      ${sign ? `<button type="button" class="btn btn-sm" data-action="sign"${S.signing ? ' disabled' : ''}>${esc(S.signing ? tr('正在签名安装…') : tr('签名并安装 WDA'))}</button>` : ''}
       ${issue && d.last_error ? `<span class="check-err">${esc(d.last_error)}</span>` : ''}</div></li>`;
   });
   const note = multiState

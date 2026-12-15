@@ -38,16 +38,10 @@ pub struct Config {
     /// 固定要控制的手机（`IPHONE_UDID`）；None 时可以在运行中选（存在 `state.json` 的 `selected_udid`）。
     /// 都没选是自动选：正在控制的那台一直用到断开，没有正在控制的才取 usbmuxd 列出的第一台
     pub udid: Option<String>,
-    /// 未签名的 WDA：默认是数据目录里的 `wda_unsigned_cache`，第一次签名前下载
-    pub wda_unsigned: Option<PathBuf>,
     /// 自己从 Xcode 提取的 DDI Restore 目录；设了就不下载，也从不删除里面的文件
     pub ddi_dir: Option<PathBuf>,
-    pub anisette_url: Option<String>,
     /// WDA 从没连上过时，HID 换算坐标用的屏幕尺寸
     pub screen_fallback: Option<ScreenSize>,
-    pub resign_min: Duration,
-    pub resign_check: Duration,
-    pub session_check: Duration,
     /// 0 表示不提醒
     pub offline_alert: Duration,
     pub wifi_handoff: Duration,
@@ -56,49 +50,26 @@ pub struct Config {
     /// Whether this daemon finds and keeps alive the Wi-Fi phones itself (`ICTL_WIFI_DISCOVERY`)
     pub own_wifi_discovery: bool,
     pub notify: NotifyConfig,
-    /// iOS 27 及以上怎么控制（`ICTL_IOS_BACKEND`）
-    pub ios_backend: IosBackend,
     /// When set by [`Config::for_test`], maintenance leases live inside the test's temporary directory instead of
     /// touching the host's `HOME/.local/share/iphone-control/maintenance.lock`.
     #[cfg(test)]
     pub(crate) maintenance_dir: Option<PathBuf>,
 }
 
-/// iOS 27 及以上的手机怎么控制（`ICTL_IOS_BACKEND`）。iOS 26 及以下没有 HID，总是 WDA
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IosBackend {
-    /// 原生（默认）
-    #[default]
-    Auto,
-    Native,
-    Wda,
+/// The lowest iOS major version that can be controlled: HID needs `dtuhidd`, which came with iOS 27
+pub const MIN_IOS_MAJOR: u32 = 27;
+
+/// Whether this phone can be controlled. `None` while its iOS version can't be read yet
+pub fn ios_supported(info: Option<&ictl_device::DeviceInfo>) -> Option<bool> {
+    match info?.major_version() {
+        0 => None,
+        major => Some(major >= MIN_IOS_MAJOR),
+    }
 }
 
-impl IosBackend {
-    pub fn parse(v: Option<&str>) -> Self {
-        match v.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("wda") => Self::Wda,
-            Some("native") => Self::Native,
-            _ => Self::Auto,
-        }
-    }
-
-    /// Whether a phone is driven natively: iOS 27 and later (HID needs `dtuhidd`), unless `ICTL_IOS_BACKEND=wda`
-    pub fn drives_natively(self, info: Option<&ictl_device::DeviceInfo>) -> bool {
-        self.resolved(info) == Some(Self::Native)
-    }
-
-    /// The backend for this device. An unread iOS version can only resolve a forced WDA backend.
-    pub(crate) fn resolved(self, info: Option<&ictl_device::DeviceInfo>) -> Option<Self> {
-        if self == Self::Wda {
-            return Some(Self::Wda);
-        }
-        match info?.major_version() {
-            0 => None,
-            1..27 => Some(Self::Wda),
-            _ => Some(Self::Native),
-        }
-    }
+/// Whether this phone is driven: iOS 27 and later
+pub fn drives_natively(info: Option<&ictl_device::DeviceInfo>) -> bool {
+    ios_supported(info) == Some(true)
 }
 
 /// `ICTL_WIFI_DISCOVERY`: `self` finds Wi-Fi phones over Bonjour and holds their heartbeat in this daemon
@@ -144,10 +115,6 @@ pub fn env(k: &str) -> Option<String> {
     crate::protocol::env::get(k)
 }
 
-fn wda_unsigned_cache(data_dir: &Path) -> PathBuf {
-    data_dir.join("wda/WDA-unsigned.ipa")
-}
-
 /// The legacy passcode moved aside for `name` (a passcode file's name): bound to that device, never another
 const LEGACY_STAGED: &str = ".legacy-for-";
 
@@ -159,9 +126,6 @@ fn passcode_name(udid: &str) -> String {
 
 const MIN_HID_IDLE_SECS: u64 = 10;
 const MAX_HID_IDLE_SECS: u64 = 3600;
-const MAX_RESIGN_MIN_DAYS: u64 = 3650;
-const MIN_RESIGN_CHECK_HOURS: u64 = 1;
-const MAX_RESIGN_CHECK_HOURS: u64 = 24 * 365;
 const MAX_OFFLINE_ALERT_MIN: u64 = 60 * 24 * 365;
 const MAX_WIFI_HANDOFF_SECS: u64 = 86_400 * 365;
 
@@ -223,23 +187,8 @@ impl Config {
             // 实际值由命令行给（--socket / ICTL_SOCKET，见 apps/iphone-control）
             socket: crate::protocol::default_socket(),
             udid: env(crate::protocol::env::UDID),
-            wda_unsigned: env(crate::protocol::env::WDA_UNSIGNED).map(PathBuf::from),
             ddi_dir: env(crate::protocol::env::DDI_DIR).map(PathBuf::from),
-            anisette_url: env(crate::protocol::env::ANISETTE_URL),
             screen_fallback,
-            resign_min: scaled_duration(
-                env_num(crate::protocol::env::RESIGN_MIN_DAYS, 2u64),
-                86400,
-                0,
-                MAX_RESIGN_MIN_DAYS,
-            ),
-            resign_check: scaled_duration(
-                env_num(crate::protocol::env::RESIGN_CHECK_HOURS, 6u64),
-                3600,
-                MIN_RESIGN_CHECK_HOURS,
-                MAX_RESIGN_CHECK_HOURS,
-            ),
-            session_check: Duration::from_secs(24 * 3600),
             wifi_handoff: scaled_duration(
                 env_num(crate::protocol::env::WIFI_HANDOFF_SECS, 30u64),
                 1,
@@ -261,7 +210,6 @@ impl Config {
                 bark_server: env(crate::protocol::env::BARK_SERVER).unwrap_or_else(|| "https://api.day.app".into()),
                 bark_key: env(crate::protocol::env::BARK_KEY),
             },
-            ios_backend: IosBackend::parse(env(crate::protocol::env::IOS_BACKEND).as_deref()),
             #[cfg(test)]
             maintenance_dir: None,
         }
@@ -281,13 +229,8 @@ impl Config {
             registry: layout.registry,
             socket: data_dir.join("daemon.sock"),
             udid: None,
-            wda_unsigned: None,
             ddi_dir: None,
-            anisette_url: None,
             screen_fallback: None,
-            resign_min: Duration::from_secs(2 * 86400),
-            resign_check: Duration::from_secs(6 * 3600),
-            session_check: Duration::from_secs(24 * 3600),
             wifi_handoff: Duration::from_secs(30),
             hid_idle: crate::supervise::HID_IDLE,
             own_wifi_discovery: false,
@@ -298,7 +241,6 @@ impl Config {
                 bark_server: "https://api.day.app".into(),
                 bark_key: None,
             },
-            ios_backend: IosBackend::Auto,
             maintenance_dir: Some(data_dir.join("maintenance")),
         }
     }
@@ -319,10 +261,6 @@ impl Config {
     pub fn instance_name(&self) -> &str {
         self.instance.as_deref().unwrap_or(crate::instance::DEFAULT)
     }
-    /// Shared by every instance ([`Self::root`])
-    pub fn account_dir(&self) -> PathBuf {
-        self.root.join("account")
-    }
     /// The device leases (`crate::lease`), shared
     pub fn devices_dir(&self) -> PathBuf {
         self.root.join("devices")
@@ -334,19 +272,6 @@ impl Config {
     /// An update is being prepared (docs/dev/multi-instance-plan.md 5.3): no task is opened while it is there
     pub fn update_intent(&self) -> PathBuf {
         self.root.join("update-intent")
-    }
-    /// The lock whose holder runs the daily Apple ID session check for every instance
-    pub fn account_check_lock(&self) -> PathBuf {
-        self.root.join("account-check.lock")
-    }
-    /// The Apple ID account as this installation uses it ([`ictl_sign::account`]). With other instances an anisette
-    /// state of unknown origin isn't used (docs/dev/multi-instance-plan.md 4.2)
-    pub fn account(&self) -> ictl_sign::AccountDir {
-        ictl_sign::AccountDir {
-            dir: self.account_dir(),
-            anisette_url: self.anisette_url.clone(),
-            require_known_origin: self.shared_with_others(),
-        }
     }
     /// The registry directory as it is now: the anchor's, read again each time (a daemon started before the first
     /// `instance add` sees the registry it wrote), else the one worked out at start ([`Self::registry`])
@@ -426,19 +351,6 @@ impl Config {
             );
         }
         Ok(())
-    }
-    pub fn wda_dir(&self) -> PathBuf {
-        self.data_dir.join("wda")
-    }
-    pub fn wda_signed(&self) -> PathBuf {
-        self.wda_dir().join("WDA-signed.ipa")
-    }
-    /// The unsigned package and whether the daemon owns it and may refresh it.
-    pub(crate) fn unsigned_wda_source(&self) -> (PathBuf, bool) {
-        match &self.wda_unsigned {
-            Some(path) => (path.clone(), false),
-            None => (wda_unsigned_cache(&self.data_dir), true),
-        }
     }
     /// 从 Xcode 提取的开发者镜像（没设 `ICTL_DDI_DIR` 时用；`scripts/extract-ddi-from-xcode.py` 写到这里）
     pub fn ddi_cache(&self) -> PathBuf {
@@ -709,13 +621,10 @@ impl Config {
             ictl_fs::create_tree(&self.root, &["secrets", "logs"])?;
         }
         ictl_fs::create_tree(&self.data_dir, &["secrets", "logs"])?;
-        for d in ["wda", "ddi"] {
-            std::fs::create_dir_all(self.data_dir.join(d))?;
-        }
-        std::fs::create_dir_all(self.account_dir())?;
+        std::fs::create_dir_all(self.data_dir.join("ddi"))?;
         let private =
             [self.data_dir.clone(), self.data_dir.join("secrets"), self.root.clone(), self.root.join("secrets")];
-        for d in private.iter().chain([&self.account_dir()]) {
+        for d in &private {
             std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700))?;
         }
         Ok(())
@@ -775,8 +684,11 @@ mod tests {
         let data = root.join("new/share/iphone-control");
         let cfg = Config::for_test(&data);
         cfg.prepare_dirs().unwrap();
-        for d in ["secrets", "logs", "account", "wda", "ddi"] {
+        for d in ["secrets", "logs", "ddi"] {
             assert!(data.join(d).is_dir(), "{d}");
+        }
+        for d in ["account", "wda"] {
+            assert!(!data.join(d).exists(), "nothing for Apple ID or WDA: {d}");
         }
         cfg.write_passcode("A", "123456").unwrap();
     }
@@ -796,24 +708,12 @@ mod tests {
     #[test]
     fn env_duration_clamps_prevent_overflow() {
         assert_eq!(
-            scaled_duration(u64::MAX, 86400, 0, MAX_RESIGN_MIN_DAYS),
-            Duration::from_secs(MAX_RESIGN_MIN_DAYS * 86400)
-        );
-        assert_eq!(
-            scaled_duration(u64::MAX, 3600, MIN_RESIGN_CHECK_HOURS, MAX_RESIGN_CHECK_HOURS),
-            Duration::from_secs(MAX_RESIGN_CHECK_HOURS * 3600)
-        );
-        assert_eq!(
-            scaled_duration(0, 3600, MIN_RESIGN_CHECK_HOURS, MAX_RESIGN_CHECK_HOURS),
-            Duration::from_secs(MIN_RESIGN_CHECK_HOURS * 3600)
-        );
-        assert_eq!(
             scaled_duration(u64::MAX, 60, 0, MAX_OFFLINE_ALERT_MIN),
             Duration::from_secs(MAX_OFFLINE_ALERT_MIN * 60)
         );
         assert_eq!(scaled_duration(u64::MAX, 1, 0, MAX_WIFI_HANDOFF_SECS), Duration::from_secs(MAX_WIFI_HANDOFF_SECS));
         // Clamped upper bound must safely add to Instant::now() without overflowing.
-        assert!(std::time::Instant::now().checked_add(Duration::from_secs(MAX_RESIGN_CHECK_HOURS * 3600)).is_some());
+        assert!(std::time::Instant::now().checked_add(Duration::from_secs(MAX_OFFLINE_ALERT_MIN * 60)).is_some());
     }
 
     /// A passcode set again replaces the old one whole and stays private; the single passcode an older version
@@ -944,17 +844,6 @@ mod tests {
         assert!(!cfg.passcode_file_for("A").exists() && !cfg.passcode_file_for("B").exists());
     }
 
-    #[test]
-    fn explicitly_configured_unsigned_wda_at_the_cache_path_is_user_owned() {
-        let dir = Path::new("/data/test-instance");
-        let mut cfg = Config::for_test(dir);
-        cfg.wda_unsigned = None;
-        let (cache, may_download) = cfg.unsigned_wda_source();
-        assert!(may_download);
-        cfg.wda_unsigned = Some(cache.clone());
-        assert_eq!(cfg.unsigned_wda_source(), (cache, false));
-    }
-
     /// A debug print of the settings shows whether a key is set, never the key
     #[test]
     fn notification_keys_stay_out_of_debug_output() {
@@ -981,7 +870,6 @@ mod tests {
         assert!(cfg.udid.is_none());
         assert!(!cfg.notify.any());
         assert!(!cfg.own_wifi_discovery);
-        assert_eq!(cfg.ios_backend, IosBackend::Auto);
         let _lease = cfg.maintenance_shared().expect("isolated maintenance lock needs no writable HOME");
     }
 

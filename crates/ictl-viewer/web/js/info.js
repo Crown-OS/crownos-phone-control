@@ -53,9 +53,6 @@ function applyInfo(v) {
   if (v.warning && !S.infoWarning) show(v.warning, 'err');
   S.infoWarning = v.warning || '';
 }
-function signButton(label) {
-  return `<button type="button" data-action="sign"${S.signing ? ' disabled' : ''} class="btn btn-primary btn-sm">${esc(S.signing ? tr('正在签名安装…') : label)}</button>`;
-}
 /* 没有画面时，按守护进程的状态说清楚卡在哪、怎么办 */
 function stageNote() {
   if (S.daemonOffline) {
@@ -69,21 +66,12 @@ function stageNote() {
     case 'Absent': return '<span class="idle-heading">' + tr('未连接设备') + '</span>' + tr('用数据线连接 iPhone 或 iPad。');
     case 'NeedsTrust': case 'DeveloperModeOff':
       return `${esc(name)} ${esc(tr('还没设置好（配对、开发者模式）。在终端运行'))} <code>iphone-control setup --reconfigure</code>${esc(tr('，选「手机」。'))}`;
-    case 'NeedsSigning':
-      return d.signed_in
-        ? `${esc(name)} ${esc(tr('上还没装 WebDriverAgent。'))}<br>${signButton(tr('签名并安装 WDA'))}`
-        : `${esc(name)} ${esc(tr('上还没装 WebDriverAgent，需要先登录 Apple ID：在终端运行'))} <code>iphone-control setup --reconfigure</code>${esc(tr('，选「Apple ID」。'))}`;
-    case 'WdaStarting':
-      // 启动失败过就把原因摆出来（守护进程会自动重试），不要一直说「通常 10–60 秒」
-      // 启动失败常见的一种是签名证书变了（给另一台设备重签时换了证书），重签这台就好；登录了 Apple ID 就给个按钮
-      if (d.last_error) return `${esc(name)}${esc(tr('：WebDriverAgent 启动失败，会自动重试'))}<br><span class="stage-err">${esc(d.last_error)}</span>${d.signed_in ? `<br>${signButton(tr('重新签名并安装 WDA'))}` : ''}`;
-      return `${esc(tr('正在'))} ${esc(name)} ${esc(tr('上启动 WebDriverAgent，通常 10–60 秒…'))}`;
+    case 'NeedsNewerIos': return esc(d.state_text || tr('只能控制 iOS 27 及以上：请更新设备。'));
     case 'Preparing':
       // 原生控制（iOS 27 起不用 WDA）：只要挂开发者镜像、连无障碍服务
       if (d.last_error) return `${esc(name)}${esc(tr('：准备设备失败，会自动重试'))}<br><span class="stage-err">${esc(d.last_error)}</span>`;
       return esc(tr('正在准备设备（挂载开发者镜像、连接无障碍服务）…'));
     case 'NeedsUnlock': return esc(tr('设备重启后还没解锁过，在设备上手动解锁一次，画面就会出来。'));
-    case 'NeedsAutomationPin': return esc(tr('设备重启后首次启用 UI 自动化，请在设备上输入锁屏密码。'));
     case 'ClaimedElsewhere': return esc(d.state_text || (d.claimed_by ? `${name} ${tr('正由别的实例控制')}（${d.claimed_by}）` : tr('这台设备正由别的实例控制。')));
     case 'NeedsSelection': return esc(d.state_text || tr('这台主机有命名实例，请从上方设备列表选定一台未占用的设备。'));
     case 'Unknown': return esc(d.state_text || tr('未知状态（请升级客户端）'));

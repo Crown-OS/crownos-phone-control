@@ -16,7 +16,6 @@ ictl-daemon.workspace = true
 ictl-device.workspace = true
 ictl-ax = { workspace = true, optional = true }
 ictl-mcp.workspace = true
-ictl-sign.workspace = true
 ictl-update = { workspace = true, features = ["cli"] }
 ictl-viewer = { workspace = true, features = ["cli"] }
 ictl-wda = { workspace = true, optional = true }

@@ -56,8 +56,6 @@ iphone-control service restart
 | 变量 | 默认 | 含义 |
 |---|---|---|
 | `IPHONE_UDID` | 自动选 | 固定控制哪台设备。不设时自动选：正在控制的那台一直用到它断开；运行中可以用 `select` 命令或 `iphone_select_device` 工具切换。设了就不能切换 |
-| `RESIGN_MIN_DAYS` | `2` | 描述文件剩余不到几天时重签（仅 WDA 设备） |
-| `RESIGN_CHECK_HOURS` | `6` | 每隔几小时检查一次；手机重新连上或切换设备后 1 分钟内也查一次（仅 WDA 设备） |
 | `ICTL_WIFI_HANDOFF_SECS` | 30 | 拔线后等待同一台手机通过 Wi-Fi 出现的秒数。 |
 | `ICTL_WIFI_DISCOVERY` | `auto` | 谁来发现经 Wi-Fi 的手机。`self`：守护进程自己在局域网里找（Bonjour）并保活，不需要 usbmuxd 支持网络设备；`usbmuxd`：用 usbmuxd 列出的网络设备。`auto` 在 Linux 上是 `self`，在 macOS 上是 `usbmuxd` |
 | `OFFLINE_ALERT_MIN` | `10` | 手机离线超过几分钟推送提醒，`0` 不提醒 |
@@ -73,10 +71,7 @@ MCP 服务由 AI 客户端拉起，注册时写进去的环境变量优先于设
 
 | 变量 | 含义 |
 |---|---|
-| `ICTL_ANISETTE_URL` | 自建 anisette 服务地址（默认用公共的第三方服务，见[安全与隐私](./security)） |
 | `ICTL_DDI_DIR` | 另一个开发者镜像目录，放你自己从 Xcode 提取的文件。不会下载任何东西，也不会改动或删除里面的文件；缺文件时报错说明缺哪个。iOS 17–18 要经典个性化镜像（`BuildManifest.plist`、`Image.dmg`、`Image.dmg.trustcache`）。不设时用数据目录下的 `ddi/`（iOS 17–18 是 `ddi/personalized/`），由 `scripts/extract-ddi-from-xcode.py` 写入。见 [docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md) |
-| `ICTL_IOS_BACKEND` | iOS 27 及以上的手机怎么控制。`auto`（默认）和 `native`：原生，不用 WDA，经 HID 点按、无障碍服务读界面、剪贴板输入；`wda`：仍用 WDA。iOS 26 及以下总是用 WDA |
-| `ICTL_WDA_UNSIGNED` | 未签名 WDA 的路径。默认是数据目录的 `wda/WDA-unsigned.ipa`，第一次签名前下载。自己指定的路径不会下载 |
 | `SCREEN_W` / `SCREEN_H` | HID 后备路线换算坐标用的屏幕尺寸（点）：WDA 不可用、又没有这台设备的尺寸记录时才用，比如 WDA 从没连上过，或切到记录里没有尺寸的设备。不分设备，接多台时要小心 |
 | `ICTL_LOG` | 日志级别，例如 `info,ictl_wda::http=debug` 记录每个 WDA 请求的耗时 |
 | `ICTL_FFMPEG` | ffmpeg 的路径（控制台的 H.264 画面；macOS 上只是 VideoToolbox 的备用）。默认在 `PATH` 里找，macOS 上还会找 Homebrew 的位置 |

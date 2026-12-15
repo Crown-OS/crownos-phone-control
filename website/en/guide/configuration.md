@@ -56,8 +56,6 @@ iphone-control service restart
 | Variable | Default | Meaning |
 |---|---|---|
 | `IPHONE_UDID` | automatic | Pin the device to control. Unset: the controlled device is kept until it disconnects, and you can switch with the `select` command or the `iphone_select_device` tool. When set, switching is refused |
-| `RESIGN_MIN_DAYS` | `2` | Re-sign when fewer days than this remain (WDA devices only) |
-| `RESIGN_CHECK_HOURS` | `6` | How often to check; it is also checked within a minute after the phone reconnects or you switch devices (WDA devices only) |
 | `ICTL_WIFI_HANDOFF_SECS` | 30 | Seconds to wait for the same phone after USB disconnects. |
 | `ICTL_WIFI_DISCOVERY` | `auto` | Who finds phones on Wi-Fi. `self`: the daemon looks for them on the local network (Bonjour) and keeps them alive, so usbmuxd needn't support network devices; `usbmuxd`: the network devices usbmuxd lists. `auto` is `self` on Linux and `usbmuxd` on macOS |
 | `OFFLINE_ALERT_MIN` | `10` | Notify after the phone has been offline this many minutes; `0` disables |
@@ -73,10 +71,7 @@ Notification variables: see [Notifications](./notifications).
 
 | Variable | Meaning |
 |---|---|
-| `ICTL_ANISETTE_URL` | Your own anisette server (the default is a public third-party one; see [Security](./security)) |
 | `ICTL_DDI_DIR` | Another directory for the Developer Disk Image that you took from your own Xcode. Nothing is ever downloaded, and the daemon never changes or deletes these files; the error names any missing file. iOS 17–18 take the classic personalized image (`BuildManifest.plist`, `Image.dmg`, `Image.dmg.trustcache`). When unset, `ddi/` in the data directory is used (`ddi/personalized/` for iOS 17–18), which `scripts/extract-ddi-from-xcode.py` fills. See [docs/xcode-ddi.md](https://github.com/Crown-OS/crownos-phone-control/blob/main/docs/xcode-ddi.md) |
-| `ICTL_IOS_BACKEND` | How phones on iOS 27 and later are driven. `auto` (the default) and `native`: natively, without WDA: HID for touches, the accessibility service to read the screen, the pasteboard to type. `wda`: still through WDA. iOS 26 and earlier always use WDA |
-| `ICTL_WDA_UNSIGNED` | Path of the unsigned WDA. Default: `wda/WDA-unsigned.ipa` in the data directory, downloaded before the first signing. A path you set yourself is not downloaded |
 | `SCREEN_W` / `SCREEN_H` | Screen size in points for the HID fallback, used only while WDA is down and there is no record of this device's size: WDA has never connected, or you switched to a device without one. It applies to every device, so take care with several |
 | `ICTL_LOG` | Log filter, e.g. `info,ictl_wda::http=debug` logs every WDA request with its duration |
 | `ICTL_FFMPEG` | Path to ffmpeg (the control page's H.264 picture; on macOS only the fallback for VideoToolbox). By default it is looked up on `PATH`, and on macOS in Homebrew's places too |

@@ -120,10 +120,6 @@ pub(super) async fn post(
     let udid = device.map(str::to_owned).unwrap_or_else(|| ctx.udid());
     // not known yet (the daemon wasn't up when this started): no device check rather than one that always fails
     let udid = Some(udid.as_str()).filter(|u| !u.is_empty());
-    if name == "sign" {
-        // signing for the page's device: refused if the daemon has moved on to another one
-        return (200, run_action(&ctx.socket, &Request::Resign { force: true }, udid, SHORT).await);
-    }
     let Some(req) = action(name, b) else { return (400, json!({"ok": false, "message": "bad action"})) };
     if matches!(req, Request::TapElement { .. }) {
         // The daemon resolves the name in a fresh accessibility tree on this device.

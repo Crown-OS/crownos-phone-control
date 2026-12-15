@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::core::{Daemon, DeviceProfile, Inner, Route};
+use crate::core::{Daemon, Inner};
 use crate::machine::DeviceState;
 
 impl Daemon {
@@ -15,8 +15,6 @@ impl Daemon {
             usbmuxd: self.list_endpoints().await.map_err(|e| e.to_string()),
             usbmuxd_up: ictl_device::usbmuxd_running().await,
             usb: ictl_device::host_ios_usb_present().await,
-            signed_in: self.account().selected_email().await.is_ok(),
-            anisette: self.account().anisette_origin().map_err(|e| e.to_string()),
             picture: viewer_picture().await,
             removed_env: crate::protocol::env::active_removed(),
         }
@@ -244,193 +242,21 @@ impl Daemon {
             out.push(format!("   {l}"));
         }
 
-        // 原生控制（iOS 27 起）不用 WDA：签名的事照样列出来（WDA 暂时还装着、照常重签），但不算问题
-        let native = self.native(g);
-        let fails_before_signing = fails;
-        out.push(if native {
-            ictl_l10n::tr!(
-                "== Apple ID 与签名(原生控制用不到,仅供参考)",
-                "== Apple ID and signing (not needed for native control, for reference)"
-            )
-            .into()
-        } else {
-            ictl_l10n::tr!("== Apple ID 与签名", "== Apple ID and signing").into()
-        });
-        match host.signed_in {
-            true => out.push(ictl_l10n::tr!("✅ 已登录 Apple ID", "✅ Signed in to an Apple ID").into()),
-            false => {
-                out.push(
-                    ictl_l10n::tr!(
-                        "❌ 没有登录 Apple ID\n     → iphone-control login",
-                        "❌ Not signed in to an Apple ID\n     → iphone-control login"
-                    )
-                    .into(),
-                );
+        out.push(ictl_l10n::tr!("== 原生控制", "== Native control").into());
+        match Box::pin(self.ax_read(g, crate::tools::AX_WAIT)).await {
+            Ok(_) => out.push(
+                ictl_l10n::tr!(
+                    "✅ 无障碍服务可用（读界面、按名字点击；触摸、按键经 HID）",
+                    "✅ Accessibility service available (reading the screen and tapping by text; touches and keys through HID)"
+                )
+                .into(),
+            ),
+            Err(e) => {
+                out.push(ictl_l10n::trf!(
+                    "❌ 读不了界面：{e}\n     → 等守护进程准备好（状态见上）；只能控制 iOS 27 及以上",
+                    "❌ Can't read the screen: {e}\n     → wait for the daemon to get the phone ready (state above); only iOS 27 and later can be controlled"
+                ));
                 fails += 1;
-            }
-        }
-        if host.signed_in {
-            use ictl_sign::account::OriginCheck;
-            match &host.anisette {
-                Ok(OriginCheck::Fresh | OriginCheck::Known) => {}
-                Ok(OriginCheck::Unknown) => out.push(
-                    ictl_l10n::tr!(
-                        "⚠️  Anisette 状态是旧版本生成的，没记是用哪个地址生成的（单实例照旧能用；要加命名实例时先处理）\n     → iphone-control login --reprovision-anisette（确知就是现在的地址：--confirm-anisette-origin）",
-                        "⚠️  The anisette state was made by an older version, without recording with which address (fine for a single instance; deal with it before adding a named instance)\n     → iphone-control login --reprovision-anisette (or --confirm-anisette-origin if you know it was the current address)"
-                    )
-                    .into(),
-                ),
-                Ok(OriginCheck::Mismatch { recorded, configured }) => {
-                    out.push(ictl_l10n::trf!(
-                        "❌ Anisette 状态是用 {recorded} 生成的，现在配置的是 {configured}：会话检查和签名都不会用它\n     → 改回原来的地址，或 iphone-control login --reprovision-anisette",
-                        "❌ The anisette state was made with {recorded}, but {configured} is configured: session checks and signing won't use it\n     → set the old address again, or iphone-control login --reprovision-anisette"
-                    ));
-                    fails += 1;
-                }
-                Err(e) => {
-                    out.push(ictl_l10n::trf!("❌ 读不了 Anisette 状态：{e}", "❌ Can't read the anisette state: {e}"));
-                    fails += 1;
-                }
-            }
-        }
-        match &g.persisted.wda_bundle {
-            Some(b) => {
-                out.push(ictl_l10n::trf!("✅ WDA 已签名 {b}", "✅ WDA signed {b}"));
-                // 接着手机时看手机上装的那份：最近一次签名可能是给别的手机签的
-                if g.conn.device().is_some() {
-                    self.refresh_device_profile(g).await;
-                }
-                let whose = match &g.dev.device_profile {
-                    DeviceProfile::Expires(_) => {
-                        ictl_l10n::tr!("这台手机上的描述文件", "The provisioning profile on this phone")
-                    }
-                    DeviceProfile::Unknown(e) => {
-                        out.push(ictl_l10n::trf!("⚠️  读不到手机上的描述文件({e}),下面按上次签名的记录", "⚠️  Can't read the provisioning profiles on the phone ({e}), going by the last signing record"));
-                        ictl_l10n::tr!("描述文件", "The provisioning profile")
-                    }
-                    _ => ictl_l10n::tr!("描述文件", "The provisioning profile"),
-                };
-                match g.dev.device_profile.left_with_fallback(g.persisted.profile_expires) {
-                    _ if g.dev.device_profile == DeviceProfile::Missing => {
-                        out.push(
-                            ictl_l10n::tr!("❌ 这台手机上没有装当前 Apple ID 签的 WDA\n     → iphone-control setup(会把这台手机注册到 Apple ID 并装上 WDA)", "❌ No WDA signed by the current Apple ID on this phone\n     → iphone-control setup (registers this phone with the Apple ID and installs WDA)")
-                                .into(),
-                        );
-                        fails += 1;
-                    }
-                    Some(left) if left.is_zero() => {
-                        out.push(ictl_l10n::trf!(
-                            "❌ {whose}已过期\n     → iphone-control resign --force",
-                            "❌ {whose} has expired\n     → iphone-control resign --force"
-                        ));
-                        fails += 1;
-                    }
-                    Some(left) if left < Duration::from_secs(48 * 3600) => {
-                        out.push(ictl_l10n::trf!(
-                            "⚠️  {whose}只剩 {} 小时  守护进程会自动重签",
-                            "⚠️  {whose} has only {} hours left  the daemon re-signs automatically",
-                            left.as_secs() / 3600
-                        ));
-                    }
-                    Some(left) => out.push(ictl_l10n::trf!(
-                        "✅ {whose}有效  还剩 {} 天",
-                        "✅ {whose} is valid  {} days left",
-                        left.as_secs() / 86400
-                    )),
-                    None => out.push(
-                        ictl_l10n::tr!(
-                            "⚠️  不知道描述文件什么时候到期",
-                            "⚠️  Unknown when the provisioning profile expires"
-                        )
-                        .into(),
-                    ),
-                }
-                // 描述文件有效不代表能启动：签 WDA 的证书一被吊销（同一个 Apple ID 在别处新建证书、满了吊销旧的），
-                // 每台设备上用它签的 WDA 都起不来
-                match (g.conn.device().is_some(), g.dev.foreign_wda) {
-                    (true, Some(true)) if g.conn.state == DeviceState::Ready => out.push(ictl_l10n::tr!(
-                        "⚠️  这台设备上的 WDA 不是本机的签名证书签的(别的机器或旧的数据目录签的)  现在能用;签它的证书一被吊销就起不来,那时守护进程会自动重签",
-                        "⚠️  The WDA on this device wasn't signed with this machine's certificate (another machine or an old data directory signed it)  works now; once that certificate is revoked it won't start, and the daemon re-signs it then"
-                    ).into()),
-                    (true, Some(true)) => {
-                        out.push(ictl_l10n::tr!(
-                            "❌ 这台设备上的 WDA 不是本机的签名证书签的(别的机器或旧的数据目录签的,签它的证书多半已被吊销)\n     → iphone-control sign",
-                            "❌ The WDA on this device wasn't signed with this machine's certificate (another machine or an old data directory signed it, and that certificate was most likely revoked)\n     → iphone-control sign"
-                        ).into());
-                        fails += 1;
-                    }
-                    (true, Some(false)) => out.push(
-                        ictl_l10n::tr!(
-                            "✅ 这台设备上的 WDA 是本机的签名证书签的",
-                            "✅ The WDA on this device was signed with this machine's certificate"
-                        )
-                        .into(),
-                    ),
-                    _ => {}
-                }
-                match g.upkeep.own_cert {
-                    Some((at, true)) => out.push(ictl_l10n::trf!(
-                        "✅ 本机的签名证书还在 Apple ID 的团队里  {}前查过",
-                        "✅ This machine's signing certificate is still in the Apple ID's team  checked {} ago",
-                        ago(at.elapsed())
-                    )),
-                    Some((at, false)) => {
-                        out.push(ictl_l10n::trf!(
-                            "❌ 本机的签名证书已不在 Apple ID 的团队里({}前查的):别处新建证书时把它吊销了,用它签的 WDA 都起不来\n     → iphone-control sign(新建证书并重签这台;其他设备切过去时会自动重签)",
-                            "❌ This machine's signing certificate is no longer in the Apple ID's team (checked {} ago): it was revoked when a certificate was created elsewhere, so WDA signed with it won't start\n     → iphone-control sign (creates a new certificate and re-signs this device; other devices are re-signed automatically when you switch to them)",
-                            ago(at.elapsed())
-                        ));
-                        fails += 1;
-                    }
-                    // 守护进程启动约 90 秒后的会话检查才第一次查
-                    None => {}
-                }
-            }
-            None => {
-                out.push(
-                    ictl_l10n::tr!(
-                        "❌ WDA 还没签名安装\n     → iphone-control sign",
-                        "❌ WDA not signed and installed yet\n     → iphone-control sign"
-                    )
-                    .into(),
-                );
-                fails += 1;
-            }
-        }
-        if let Some(r) = g.persisted.last_resign_text() {
-            out.push(ictl_l10n::trf!("   上次重签：{r}", "   Last re-sign: {r}"));
-        }
-
-        if native {
-            fails = fails_before_signing;
-            out.push(ictl_l10n::tr!("== 原生控制", "== Native control").into());
-            match Box::pin(self.ax_read(g, crate::tools::AX_WAIT)).await {
-                Ok(_) => out.push(
-                    ictl_l10n::tr!(
-                        "✅ 无障碍服务可用（读界面、按名字点击不用 WDA；触摸、按键经 HID）",
-                        "✅ Accessibility service available (reading the screen and tapping by text without WDA; touches and keys through HID)"
-                    )
-                    .into(),
-                ),
-                Err(e) => {
-                    out.push(ictl_l10n::trf!(
-                        "❌ 读不了界面：{e}\n     → 等守护进程准备好(状态见上);一直不行就设 ICTL_IOS_BACKEND=wda 改回 WDA",
-                        "❌ Can't read the screen: {e}\n     → wait for the daemon to get the phone ready (state above); if it never does, set ICTL_IOS_BACKEND=wda to go back to WDA"
-                    ));
-                    fails += 1;
-                }
-            }
-        }
-        if !native {
-            out.push("== WDA".into());
-            match self.route(g) {
-                Route::Wda { client: w, .. } if w.ready().await.unwrap_or(false) => {
-                    out.push(ictl_l10n::tr!("✅ WDA 就绪", "✅ WDA ready").into())
-                }
-                Route::Wda { .. } | Route::Native | Route::Hid | Route::Unavailable => {
-                    out.push(ictl_l10n::trf!("❌ WDA 不可用：{}", "❌ WDA unavailable: {}", self.state_describe(g)));
-                    fails += 1;
-                }
             }
         }
 
@@ -442,7 +268,7 @@ impl Daemon {
         if self.cfg.notify.any() {
             out.push(ictl_l10n::tr!("✅ 通知已配置", "✅ Notifications configured").into());
         } else {
-            out.push(ictl_l10n::tr!("⚠️  没有配置通知  重签失败、手机离线、需要输密码时不会提醒你", "⚠️  No notifications configured  you won't be alerted when re-signing fails, the phone goes offline or a passcode is needed").into());
+            out.push(ictl_l10n::tr!("⚠️  没有配置通知  手机离线、需要输密码时不会提醒你", "⚠️  No notifications configured  you won't be alerted when the phone goes offline or a passcode is needed").into());
         }
         let unlock = self.unlock_cfg(g.conn.device().map(|d| d.udid.as_str()));
         if self.cfg.legacy_passcode_file().is_file() {
@@ -630,8 +456,6 @@ pub(crate) struct DoctorHost {
     /// Listing can succeed without usbmuxd when this daemon finds Wi-Fi phones itself
     usbmuxd_up: bool,
     usb: Option<bool>,
-    signed_in: bool,
-    anisette: Result<ictl_sign::account::OriginCheck, String>,
     picture: String,
     removed_env: Vec<&'static crate::protocol::env::RemovedVar>,
 }
@@ -734,12 +558,6 @@ fn mac_picture(ffmpeg: Option<&str>) -> String {
     }
 }
 
-/// 多久以前，粗到分钟、小时
-fn ago(d: Duration) -> String {
-    let m = d.as_secs() / 60;
-    if m < 60 { ictl_l10n::trf!("{} 分钟", "{} min", m.max(1)) } else { ictl_l10n::trf!("{} 小时", "{} h", m / 60) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,15 +580,6 @@ mod tests {
         assert!(!current_probe(&g, &old, listed_gen, daemon.gate.generation()));
         daemon.gate.advance_attachment_for_test(); // A new session happens to reuse the same address and mux ID.
         assert!(!current_probe(&g, &ep, listed_gen, daemon.gate.generation()));
-    }
-
-    #[test]
-    fn ago_rounds_to_minutes_and_hours() {
-        ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || {
-            assert_eq!(ago(Duration::from_secs(5)), "1 分钟");
-            assert_eq!(ago(Duration::from_secs(59 * 60)), "59 分钟");
-            assert_eq!(ago(Duration::from_secs(25 * 3600)), "25 小时");
-        });
     }
 
     /// On a Mac without ffmpeg, doctor no longer says H.264 needs none: the phone's HEVC (iOS 27) does, for a browser

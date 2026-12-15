@@ -43,7 +43,6 @@ pub fn wants_alert_check(req: &Request) -> bool {
         | Request::WaitForDisappearance { .. }
         | Request::Daemon
         | Request::Doctor
-        | Request::Resign { .. }
         | Request::UnlockReset
         | Request::UnlockResetDevice { .. }
         | Request::SetupStep { .. }

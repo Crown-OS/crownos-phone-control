@@ -42,9 +42,7 @@ mod stream;
 pub mod tls;
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,15 +61,6 @@ use crate::agent::Agents;
 pub const MAX_HEAD: usize = 16 * 1024;
 /// Maximum time allowed for an incoming connection to finish its TLS handshake and send its first request head.
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Async predicate checking whether an Apple ID is signed in for a data directory.
-/// Supplied by the CLI so `ictl-viewer` has no dependency on `ictl-sign` or `ictl-daemon`.
-pub type SignedInCheck = Arc<dyn Fn(&Path) -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
-
-/// Default [`SignedInCheck`] returning `false` (used in tests and standalone embedding without signing support).
-pub fn no_signed_in() -> SignedInCheck {
-    Arc::new(|_| Box::pin(async { false }))
-}
 
 /// Fetches a typed daemon snapshot over the control socket with a caller-specified timeout.
 pub(crate) async fn daemon_snapshot_timeout(
@@ -109,8 +98,6 @@ enum VideoState {
 struct Ctx {
     /// Who may reach the page: `127.0.0.1` only, or the local network too (`--lan`)
     access: lan::Access,
-    /// The data directory: whether an Apple ID is signed in (signing WDA from the page needs one)
-    data_dir: PathBuf,
     /// The page, marked with the viewer's language (the page's default; it can switch)
     page: String,
     /// The page's `Content-Security-Policy` ([`csp_for`])
@@ -154,8 +141,6 @@ struct Ctx {
     auth: Option<auth::Auth>,
     /// Shared on-demand SSE state broadcaster for `GET /api/events`
     events: events::StateHub,
-    /// Checks whether an Apple ID is signed in for [`Ctx::data_dir`]
-    signed_in: SignedInCheck,
 }
 
 /// A page's picture (`?feed=`) registered while its stream runs: the page asks whether it is still open. Dropped with
@@ -324,8 +309,7 @@ fn enable_tcp_keepalive(stream: &tokio::net::TcpStream) {
 }
 
 /// `lan`: also open the page to the local network (`--lan`); `lan_hosts`: more names it answers to there; `tls`:
-/// whether and with which certificate it speaks HTTPS; `mcp`: MCP over HTTP at `/mcp`; `signed_in`: checks whether
-/// an Apple ID is signed in for `data_dir`
+/// whether and with which certificate it speaks HTTPS; `mcp`: MCP over HTTP at `/mcp`
 #[allow(clippy::too_many_arguments)]
 pub async fn run(
     socket: &Path,
@@ -335,7 +319,6 @@ pub async fn run(
     lan_hosts: &[String],
     tls: &tls::Setting,
     mcp: bool,
-    signed_in: SignedInCheck,
 ) -> anyhow::Result<()> {
     // only a first guess: the page follows whichever device the daemon controls (see `info`). Not knowing yet is
     // fine: the daemon may still be starting (started together with this at login), and with several devices
@@ -501,7 +484,6 @@ pub async fn run(
     let ctx = Arc::new(Ctx {
         access,
         socket: socket.to_path_buf(),
-        data_dir: data_dir.to_path_buf(),
         port,
         udid: Mutex::new(udid),
         feeds: Mutex::default(),
@@ -526,7 +508,6 @@ pub async fn run(
         mcp_prune_lock: Mutex::new(mcp_pruned_gen),
         auth: Some(auth),
         events: events::StateHub::default(),
-        signed_in,
     });
     // Warm up video encoders in the background (using the driver-keyed cache under `shared`) so the HTTP listener
     // starts accepting connections immediately instead of waiting 1-4 s on ffmpeg hardware probing.
@@ -792,7 +773,6 @@ pub async fn serve_test_mcp(data_dir: &Path, socket: &Path, login_token: &str) -
         access: lan::Access::local(),
         agents: Agents::new_in(socket, data_dir)?,
         socket: socket.to_owned(),
-        data_dir: data_dir.to_owned(),
         port: 0,
         page: String::new(),
         page_csp: String::new(),
@@ -816,7 +796,6 @@ pub async fn serve_test_mcp(data_dir: &Path, socket: &Path, login_token: &str) -
         mcp_prune_lock: Mutex::new(pruned_gen),
         auth: Some(auth),
         events: events::StateHub::default(),
-        signed_in: no_signed_in(),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", listener.local_addr()?);

@@ -22,15 +22,11 @@ pub enum DeviceState {
     DeveloperModeOff,
     /// Locked before first unlock (BFU); tunnel cannot open until unlocked manually
     NeedsUnlock,
-    /// WDA not signed and installed yet (`iphone-control sign`)
-    NeedsSigning,
-    /// Opening tunnel, mounting DDI, starting WDA, or backing off after a failure
-    WdaStarting {
-        last_error: Option<String>,
+    /// The phone runs iOS 26 or earlier: only iOS 27 and later can be controlled
+    NeedsNewerIos {
+        version: String,
     },
-    /// First UI Automation launch after reboot; waiting for passcode prompt on phone
-    NeedsAutomationPin,
-    /// Native control (iOS 27+ without WDA): mounting DDI / connecting AX, or backing off
+    /// Mounting the DDI / connecting AX, or backing off
     Preparing {
         last_error: Option<String>,
     },
@@ -63,19 +59,10 @@ impl DeviceState {
                 ictl_l10n::tr!("手机锁屏，隧道建不起来：请解锁手机", "The phone is locked, the tunnel can't be opened: unlock the phone")
                     .into()
             }
-            Self::NeedsSigning => {
-                ictl_l10n::tr!("WDA 还没签名安装：运行 iphone-control sign", "WDA not signed and installed yet: run iphone-control sign")
-                    .into()
-            }
-            Self::WdaStarting { last_error: None } => ictl_l10n::tr!("正在启动 WDA", "Starting WDA").into(),
-            Self::WdaStarting { last_error: Some(e) } => {
-                ictl_l10n::trf!("WDA 启动失败，稍后重试：{e}", "WDA failed to start, retrying later: {e}")
-            }
-            Self::NeedsAutomationPin => ictl_l10n::tr!(
-                "WDA 卡在手机上的「Enable UI Automation」密码框：请在手机上输入锁屏密码",
-                "WDA is stuck at the “Enable UI Automation” passcode prompt on the phone: enter the passcode on the phone"
-            )
-            .into(),
+            Self::NeedsNewerIos { version } => ictl_l10n::trf!(
+                "手机是 iOS {version}：只能控制 iOS 27 及以上，请更新手机",
+                "The phone runs iOS {version}: only iOS 27 and later can be controlled. Update the phone"
+            ),
             Self::Preparing { last_error: None } => ictl_l10n::tr!(
                 "正在准备手机（挂载开发者镜像、连接无障碍服务）",
                 "Preparing the phone (mounting the developer disk image, connecting to the accessibility service)"

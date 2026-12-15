@@ -20,7 +20,6 @@ fn test_ctx(dir: &Path, socket: &Path) -> Ctx {
         access: lan::Access::local(),
         agents: Agents::new_in(socket, dir).unwrap(),
         socket: socket.to_owned(),
-        data_dir: dir.into(),
         port: 0,
         page: String::new(),
         page_csp: String::new(),
@@ -44,7 +43,6 @@ fn test_ctx(dir: &Path, socket: &Path) -> Ctx {
         mcp_prune_lock: Mutex::new(0),
         auth: None,
         events: events::StateHub::default(),
-        signed_in: no_signed_in(),
     }
 }
 
@@ -2093,84 +2091,6 @@ async fn slow_status_query_does_not_mark_healthy_daemon_offline() {
     let _ = server.await;
 }
 
-/// P2 regression: a stalled `signed_in` check must never block the core daemon health loop from reporting `offline`
-/// when the daemon stops.
-#[tokio::test]
-async fn stalled_signed_in_check_does_not_block_offline_detection() {
-    use tokio::io::{AsyncBufReadExt, BufReader};
-
-    let temp = tempfile::tempdir_in("/tmp").unwrap();
-    let socket = temp.path().join("daemon.sock");
-    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let snap_json = serde_json::to_string(&ictl_protocol::DaemonSnapshot {
-        state: ictl_protocol::DeviceState::Ready,
-        device: Some(ictl_protocol::DeviceInfo {
-            udid: "SIM-SIGNED-IN".into(),
-            name: "SignedIn iPhone".into(),
-            product_type: "iPhone17,1".into(),
-            product_version: "27.0".into(),
-        }),
-        ..Default::default()
-    })
-    .unwrap();
-    let mock_daemon = tokio::spawn(async move {
-        while let Ok((mut peer, _)) = listener.accept().await {
-            let mut line = String::new();
-            if BufReader::new(&mut peer).read_line(&mut line).await.unwrap_or(0) == 0 {
-                continue;
-            }
-            let req: Value = serde_json::from_str(&line).unwrap_or_default();
-            let reply = match req["op"].as_str() {
-                Some("daemon") => Response::text(snap_json.clone()),
-                Some("task_list") => Response::text("[]"),
-                _ => Response::error("unsupported"),
-            };
-            let _ = peer.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap()).as_bytes()).await;
-        }
-    });
-
-    let mut raw_ctx = test_ctx(temp.path(), &socket);
-    raw_ctx.signed_in = Arc::new(|_| Box::pin(std::future::pending::<bool>()));
-    let ctx = Arc::new(raw_ctx);
-    ctx.events.set_timing(Duration::from_millis(50), Duration::from_millis(150), Duration::from_millis(250));
-
-    let (_init1, mut rx1) = ctx.events.subscribe(&ctx);
-    let (mut got_info, mut got_daemon) = (false, false);
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while !(got_info && got_daemon) {
-            let ev = rx1.recv().await.unwrap();
-            if ev.event == "info" {
-                got_info = true;
-            } else if ev.event == "daemon" {
-                got_daemon = true;
-            }
-        }
-    })
-    .await
-    .expect("initial Ready events even while signed_in pends");
-
-    // Stop the mock daemon while `signed_in` is still hanging forever.
-    mock_daemon.abort();
-    let _ = mock_daemon.await;
-    let _ = std::fs::remove_file(&socket);
-
-    // Existing subscriber must receive `offline` promptly (well below 8 sample timeouts).
-    let off = tokio::time::timeout(Duration::from_secs(1), async {
-        loop {
-            let ev = rx1.recv().await.unwrap();
-            if ev.event == "offline" {
-                return ev;
-            }
-        }
-    })
-    .await
-    .expect("offline event must arrive promptly despite stalled signed_in check");
-    let parsed: Value = serde_json::from_str(&off.data).unwrap();
-    assert_eq!(parsed["offline"], true);
-
-    drop(rx1);
-}
-
 /// P2 regression: when the daemon switches from device A to device B while device A's `/api/status` probe is still in
 /// flight, the Viewer SSE hub must clear A's cached status, abort A's probe, launch B's probe immediately without
 /// waiting for A's timeout, and never emit or replay A's foreground app after B's `info` (including for newly opened
@@ -2509,7 +2429,7 @@ async fn http_status_route_never_mixes_two_devices_across_switch() {
     let active_b = Arc::new(AtomicBool::new(false));
 
     let snap_a = serde_json::to_string(&ictl_protocol::DaemonSnapshot {
-        state: ictl_protocol::DeviceState::WdaStarting { last_error: None },
+        state: ictl_protocol::DeviceState::Preparing { last_error: None },
         device: Some(ictl_protocol::DeviceInfo {
             udid: "DEVICE-A".into(),
             name: "iOS 17 Phone".into(),

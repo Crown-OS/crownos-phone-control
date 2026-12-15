@@ -254,9 +254,6 @@ pub enum Request {
     Daemon,
     /// 运维：逐层诊断，返回多行文字
     Doctor,
-    Resign {
-        force: bool,
-    },
     /// What clients of 0.3.2 and earlier send for `unlock-reset`. Answered as [`Request::UnlockResetDevice`] for
     /// the device being controlled: auto-unlock is disabled per device now, and this re-enables that one only
     UnlockReset,
@@ -472,7 +469,6 @@ impl Request {
     pub fn client_timeout(&self, usual: std::time::Duration) -> std::time::Duration {
         match self {
             Self::InstallApp { .. } => std::time::Duration::from_secs(21 * 60),
-            Self::Resign { .. } => std::time::Duration::from_secs(31 * 60),
             _ => usual,
         }
     }
@@ -543,7 +539,6 @@ impl Request {
             | Self::WaitForDisappearance { .. }
             | Self::Daemon
             | Self::Doctor
-            | Self::Resign { .. }
             | Self::UnlockReset
             | Self::UnlockResetDevice { .. }
             | Self::SetupStep { .. }

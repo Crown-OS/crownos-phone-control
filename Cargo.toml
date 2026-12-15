@@ -12,7 +12,6 @@ members = [
     "crates/ictl-tasks",
     "crates/ictl-l10n",
     "crates/ictl-webinspector",
-    "crates/ictl-sign",
     "crates/ictl-unlock",
     "crates/ictl-daemon",
     "crates/ictl-mcp",
@@ -89,10 +88,10 @@ tokio = { version = "=1.54.1", default-features = false, features = [
     "sync",
     "time",
 ] }
-# rustls-no-provider：不编进 aws-lc-rs（C 代码，编译慢、体积大）；idevice/plume_core 用 ring，入口处显式装 ring 为默认 provider
-reqwest = { version = "=0.13.5", default-features = false, features = ["form", "rustls-no-provider"] }
+# rustls-no-provider：不编进 aws-lc-rs（C 代码，编译慢、体积大）；idevice 用 ring，入口处显式装 ring 为默认 provider
+reqwest = { version = "=0.13.5", default-features = false, features = ["form", "json", "rustls-no-provider"] }
 rustls = { version = "=0.23.47", default-features = false, features = ["ring"] }
-# 控制台的 HTTPS（viewer --lan）：两者已经在依赖树里（idevice、reqwest、plume_core），同样只用 ring
+# 控制台的 HTTPS（viewer --lan）：两者已经在依赖树里（idevice、reqwest），同样只用 ring
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
 # Bonjour browsing for Wi-Fi phones where usbmuxd lists none (Linux); pure Rust, no mDNS daemon needed
 mdns-sd = { version = "=0.22.1", default-features = false }
@@ -114,10 +113,6 @@ base64 = "=0.23.1"
 anyhow = "=1.0.105"
 plist = "=1.10.5"
 uuid = { version = "=1.29.3", features = ["v4"] }
-# 和 plume_core 同一份：比对证书和本机签名私钥的公钥（ictl-sign）
-rsa = "=0.10.0"
-x509-certificate = "=0.24.0"
-zip = { version = "=9.9.0", default-features = false, features = ["deflate"] }
 regex = "=1.13.2"
 libc = "=0.2.191"
 sha2 = "=0.11.3"
@@ -130,11 +125,6 @@ ring = "=0.17.14"
 subtle = "=2.6.1"
 tar = { version = "=0.4.46", default-features = false }
 
-# vendored Impactor 组件（见 THIRD_PARTY.md）
-plume_core = { path = "vendor/plume_core" }
-plume_store = { path = "vendor/plume_store" }
-omnisette = { path = "vendor/omnisette", default-features = false, features = ["remote-anisette", "remote-anisette-v3"] }
-
 ictl-types = { path = "crates/ictl-types" }
 ictl-imaging = { path = "crates/ictl-imaging" }
 ictl-ax = { path = "crates/ictl-ax" }
@@ -146,7 +136,6 @@ ictl-protocol = { path = "crates/ictl-protocol" }
 ictl-tasks = { path = "crates/ictl-tasks" }
 ictl-l10n = { path = "crates/ictl-l10n" }
 ictl-webinspector = { path = "crates/ictl-webinspector" }
-ictl-sign = { path = "crates/ictl-sign" }
 ictl-unlock = { path = "crates/ictl-unlock" }
 ictl-daemon = { path = "crates/ictl-daemon" }
 ictl-mcp = { path = "crates/ictl-mcp" }
@@ -154,20 +143,10 @@ ictl-video = { path = "crates/ictl-video" }
 ictl-update = { path = "crates/ictl-update" }
 ictl-viewer = { path = "crates/ictl-viewer" }
 
-# Impactor 给 apple-codesign 0.29.0 打的权限补丁（0o755）。作为 git 依赖引用 Impactor 时
-# 它自己的 [patch] 不生效，所以这里 vendor 打过补丁的副本（docs/decisions.md D6）。
 [patch.crates-io]
-apple-codesign = { path = "vendor/apple-codesign" }
 # idevice / jktcp 用我们维护的 fork（Derrors/idevice、Derrors/jktcp），按 v<上游版本>-<N> 打 tag 发版。
 idevice = { git = "https://github.com/Derrors/idevice", tag = "v0.1.68-9" }
 jktcp = { git = "https://github.com/Derrors/jktcp", tag = "v0.1.8-3" }
-
-# 测试里现场生成 RSA 密钥（ictl-sign）：不开优化的话大数运算要十几秒（rsa 0.10 用 crypto-bigint + crypto-primes）
-[profile.dev.package.crypto-bigint]
-opt-level = 3
-
-[profile.dev.package.crypto-primes]
-opt-level = 3
 
 [profile.release]
 lto = "thin"

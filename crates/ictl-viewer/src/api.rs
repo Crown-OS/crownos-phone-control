@@ -51,9 +51,6 @@ fn device_changed_error(expected: &str, actual: &str) -> String {
     )
 }
 
-/// Maximum time direct HTTP `/api/daemon` waits for the signing-account check before falling back to `false`.
-const SIGNED_IN_TIMEOUT: Duration = Duration::from_secs(2);
-
 /// Screen size in points (portrait) for turning a click on the picture into a tap, and the device the viewer follows.
 /// It follows the device the daemon controls: switched on this page, on another page, with `iphone-control select`,
 /// or automatically after an unplug. The page notices `udid` changing and moves its picture and panels over; until
@@ -99,9 +96,7 @@ pub(super) fn state_of(s: &DeviceState) -> (&'static str, Option<String>) {
         DeviceState::NeedsTrust => ("NeedsTrust", None),
         DeviceState::DeveloperModeOff => ("DeveloperModeOff", None),
         DeviceState::NeedsUnlock => ("NeedsUnlock", None),
-        DeviceState::NeedsSigning => ("NeedsSigning", None),
-        DeviceState::WdaStarting { last_error } => ("WdaStarting", last_error.clone()),
-        DeviceState::NeedsAutomationPin => ("NeedsAutomationPin", None),
+        DeviceState::NeedsNewerIos { .. } => ("NeedsNewerIos", None),
         DeviceState::Preparing { last_error } => ("Preparing", last_error.clone()),
         DeviceState::Ready => ("Ready", None),
         DeviceState::ClaimedElsewhere { .. } => ("ClaimedElsewhere", None),
@@ -129,16 +124,10 @@ fn elsewhere_json(e: &ictl_protocol::Elsewhere) -> Value {
 /// with [`devices`]'s list too (the same snapshot), so the device panel asks one request less each round
 pub(super) async fn daemon(ctx: &Ctx) -> Result<Value, String> {
     let s = crate::daemon_snapshot(&ctx.socket).await.map_err(|e| e.to_string())?;
-    let signed_in = check_signed_in(ctx, SIGNED_IN_TIMEOUT).await.unwrap_or(false);
-    Ok(daemon_from_snapshot_sync(&s, signed_in))
+    Ok(daemon_from_snapshot_sync(&s))
 }
 
-/// Checks whether a signing account is configured within `timeout`, returning `None` if the check times out.
-pub(super) async fn check_signed_in(ctx: &Ctx, timeout: Duration) -> Option<bool> {
-    tokio::time::timeout(timeout, (ctx.signed_in)(&ctx.data_dir)).await.ok()
-}
-
-pub(super) fn daemon_from_snapshot_sync(s: &ictl_protocol::DaemonSnapshot, signed_in: bool) -> Value {
+pub(super) fn daemon_from_snapshot_sync(s: &ictl_protocol::DaemonSnapshot) -> Value {
     let (state, last_error) = state_of(&s.state);
     let claimed_by = match &s.state {
         DeviceState::ClaimedElsewhere { by } => Some(by.as_str()),
@@ -155,8 +144,6 @@ pub(super) fn daemon_from_snapshot_sync(s: &ictl_protocol::DaemonSnapshot, signe
         "claimed_by": claimed_by,
         "device": s.device.as_ref().map(device_json),
         "auto_unlock": s.auto_unlock && !s.unlock_disabled,
-        // the page offers to sign and install WDA (NeedsSigning) only with an Apple ID to sign with
-        "signed_in": signed_in,
         // whose viewer this is (`instance add` checks it reaches its own daemon)
         "instance": s.instance.as_ref().map(|i| json!({ "name": i.name, "id": i.id })),
     });

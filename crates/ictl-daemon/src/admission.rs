@@ -23,14 +23,12 @@ use std::time::Duration;
 /// Work that takes long enough not to be waited for by a switch
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Long {
-    Resign,
     Install,
 }
 
 impl Long {
     pub fn describe(self) -> &'static str {
         match self {
-            Self::Resign => ictl_l10n::tr!("正在重签 WDA", "re-signing WDA"),
             Self::Install => ictl_l10n::tr!("正在安装 App", "installing an app"),
         }
     }
@@ -462,10 +460,10 @@ mod tests {
     async fn a_closed_gate_drains_with_a_deadline() {
         let gate = Arc::new(Gate::default());
         let short = gate.admit(None).unwrap();
-        let resign = gate.admit(Some(Long::Resign)).unwrap();
-        assert_eq!(gate.close_guard().unwrap_err(), CloseError::LongWork(vec![Long::Resign]));
+        let long_work = gate.admit(Some(Long::Install)).unwrap();
+        assert_eq!(gate.close_guard().unwrap_err(), CloseError::LongWork(vec![Long::Install]));
         gate.check_open().unwrap();
-        drop(resign);
+        drop(long_work);
         let guard = gate.close_guard().expect("gone once dropped");
         assert!(gate.admit(None).is_err() && gate.check_open().is_err());
         let p = gate.clone();
@@ -484,7 +482,7 @@ mod tests {
 
         // Shutdown draining waits for short work, not long work.
         let short2 = gate.admit(None).unwrap();
-        let resign2 = gate.admit(Some(Long::Resign)).unwrap();
+        let second_install = gate.admit(Some(Long::Install)).unwrap();
         gate.close_for_shutdown();
         let g = gate.clone();
         let t = tokio::spawn(async move { g.drain(Duration::from_secs(5)).await });
@@ -492,7 +490,7 @@ mod tests {
         assert!(!t.is_finished(), "waits for the short one, not for the long one");
         drop(short2);
         assert_eq!(t.await.unwrap(), Ok(()), "drains once short work ends even while long work stays held");
-        drop(resign2);
+        drop(second_install);
     }
 
     /// A pass knows when its lease is no longer the one held, and when its stream is to end
@@ -645,13 +643,13 @@ mod tests {
         // (d) Shutdown clears deferred handoff_wake from both Long work and SwitchGuard without notifying.
         let gate = Arc::new(Gate::default());
         let wake = Arc::new(tokio::sync::Notify::new());
-        let resign = gate.admit(Some(Long::Resign)).unwrap();
+        let long_work = gate.admit(Some(Long::Install)).unwrap();
         assert!(gate.try_pause_for_handoff(&wake).is_none());
         let notified = wake.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
         gate.close_for_shutdown();
-        drop(resign);
+        drop(long_work);
         tokio::select! {
             biased;
             () = &mut notified => panic!("shutdown must suppress deferred long-work handoff wakeup"),

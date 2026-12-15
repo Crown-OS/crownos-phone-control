@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn state_serializes_with_tag() {
-        let s = serde_json::to_string(&DeviceState::WdaStarting { last_error: None }).unwrap();
-        assert_eq!(s, r#"{"state":"wda_starting","last_error":null}"#);
+        let s = serde_json::to_string(&DeviceState::Preparing { last_error: None }).unwrap();
+        assert_eq!(s, r#"{"state":"preparing","last_error":null}"#);
     }
 }

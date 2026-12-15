@@ -90,7 +90,6 @@ pub fn scope_check(req: &Request) -> Option<Check> {
         | Request::WaitForDisappearance { .. }
         | Request::Daemon
         | Request::Doctor
-        | Request::Resign { .. }
         | Request::UnlockReset
         | Request::UnlockResetDevice { .. }
         | Request::SetupStep { .. }

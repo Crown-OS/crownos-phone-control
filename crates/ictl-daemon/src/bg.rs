@@ -9,7 +9,7 @@
 //!    `abort_group`, `drain_group` continues accepting notifications emitted during shutdown until
 //!    [`BackgroundTasks::shutdown_drain`] begins, then waits up to [`NOTIFY_DRAIN`] before aborting stragglers.
 //! 3. **Intentionally detached** (not placed in `BackgroundTasks`): blocking re-signing / Apple session check threads
-//!    (which move `Pass` / `ResignGuard` / leader `FileLock` into `spawn_blocking` and rely on process-exit lease
+//!    (which move `Pass` / leader `FileLock` into `spawn_blocking` and rely on process-exit lease
 //!    cleanup) and the independent `watchdog` OS thread.
 //!
 //! To prevent unbounded handle growth during 24×7 operation, every spawn eagerly reaps already-completed tasks via
@@ -479,10 +479,10 @@ mod tests {
     /// - aborts managed `bg` (`abort_group`), `claimer`, `rotation`, and `g.dev.log_capture`;
     /// - rejects post-cancel `Viewer::drop` spawns;
     /// - drains `drain_group` notifications within budget;
-    /// - does NOT block on or release an intentionally detached `spawn_blocking` re-sign thread holding
-    ///   `Pass(Long::Resign)` + `ResignGuard` (both stay occupied until the blocking thread finishes).
+    /// - does NOT block on or release an intentionally detached `spawn_blocking` blocking thread holding
+    ///   `Pass(Long::Install)` (it stays occupied until the blocking thread finishes).
     #[tokio::test]
-    async fn daemon_shutdown_aborts_managed_tasks_clears_log_capture_and_detaches_blocking_resign() {
+    async fn daemon_shutdown_aborts_managed_tasks_clears_log_capture_and_detaches_blocking_work() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let d = crate::core::tests::test_daemon("shutdown-lifecycle");
@@ -572,10 +572,9 @@ mod tests {
                         Some(crate::devtools::Capture::for_test("00008130-00000000000000AA", cap_task));
                 }
 
-                // 5. Detached `spawn_blocking` re-sign thread inside an abort-group outer wrapper:
-                //    once `(pass, resign_guard)` have moved into `spawn_blocking`, aborting the outer wrapper during
-                //    `Daemon::shutdown()` must NOT block shutdown AND must keep both `ResignGuard` and `Long::Resign`
-                //    held until the blocking thread finishes.
+                // 5. Detached `spawn_blocking` thread inside an abort-group outer wrapper: once `pass` has moved into
+                //    `spawn_blocking`, aborting the outer wrapper during `Daemon::shutdown()` must NOT block shutdown
+                //    AND must keep `Long::Install` held until the blocking thread finishes.
                 let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
                 let (blocking_done_tx, blocking_done_rx) = tokio::sync::oneshot::channel::<()>();
                 let blocking_entered = Arc::new(tokio::sync::Notify::new());
@@ -586,10 +585,9 @@ mod tests {
                     let w_drop = wrapper_dropped.clone();
                     assert!(d.bg.spawn_local_abort(async move {
                         let _wf = DropFlag(w_drop);
-                        let pass = d2.gate.admit(Some(crate::admission::Long::Resign)).unwrap();
-                        let resign_guard = crate::supervise::resign::ResignGuard::acquire(&d2.resigning).unwrap();
+                        let pass = d2.gate.admit(Some(crate::admission::Long::Install)).unwrap();
                         let joined = tokio::task::spawn_blocking(move || {
-                            let _held = (pass, resign_guard);
+                            let _held = pass;
                             entered.notify_one();
                             let _ = release_rx.recv();
                             drop(_held);
@@ -609,7 +607,7 @@ mod tests {
                     }));
                 }
 
-                // Wait until every background task and the detached blocking re-sign thread are active.
+                // Wait until every background task and the detached blocking blocking thread are active.
                 for n in
                     [&bg_send_entered, &bg_local_entered, &claim_entered, &rot_entered, &cap_entered, &blocking_entered]
                 {
@@ -617,16 +615,15 @@ mod tests {
                 }
                 assert!(d.claimer.has_task());
                 assert!(d.rotation.is_running());
-                assert!(d.is_resigning());
                 assert_eq!(d.gate.in_progress(), 1);
 
                 // Seed screen_viewers = 1 so dropping a Viewer after shutdown can prove Viewer::drop did not run.
                 d.inner.lock().await.session.screen_viewers = 1;
 
-                // Execute Daemon::shutdown() — must finish promptly without waiting for the blocked re-sign thread.
+                // Execute Daemon::shutdown() — must finish promptly without waiting for the blocked blocking thread.
                 tokio::time::timeout(Duration::from_secs(3), d.shutdown())
                     .await
-                    .expect("Daemon::shutdown must not block on detached spawn_blocking re-sign thread");
+                    .expect("Daemon::shutdown must not block on detached spawn_blocking blocking thread");
 
                 // Give aborted tokio::spawn tasks a scheduling turn to complete unwind.
                 for _ in 0..4 {
@@ -636,7 +633,7 @@ mod tests {
                 assert!(d.bg.is_cancelled());
                 assert!(bg_send_dropped.load(Ordering::SeqCst), "bg spawn_abort task must be aborted");
                 assert!(bg_local_dropped.load(Ordering::SeqCst), "bg spawn_local_abort task must be aborted");
-                assert!(wrapper_dropped.load(Ordering::SeqCst), "auto-resign outer wrapper must be aborted");
+                assert!(wrapper_dropped.load(Ordering::SeqCst), "outer wrapper must be aborted");
                 assert!(claim_dropped.load(Ordering::SeqCst), "Claimer task must be aborted");
                 assert!(!d.claimer.has_task(), "Claimer slot must be cleared");
                 assert!(rot_dropped.load(Ordering::SeqCst), "RotationWatcher task must be aborted");
@@ -645,15 +642,11 @@ mod tests {
                 assert!(cap_dropped.load(Ordering::SeqCst), "log_capture task must be aborted on shutdown");
                 assert!(notify_done.load(Ordering::SeqCst), "drain_group notification must complete within budget");
 
-                // Critical invariant: detached blocking re-sign STILL holds ResignGuard and Long::Resign in Gate!
-                assert!(
-                    d.is_resigning(),
-                    "aborting outer wrapper must not release ResignGuard held by blocking thread"
-                );
+                // Critical invariant: the detached blocking thread STILL holds Long::Install in the gate!
                 assert_eq!(
                     d.gate.in_progress(),
                     1,
-                    "aborting outer wrapper must not release Pass(Long::Resign) held by blocking thread"
+                    "aborting outer wrapper must not release Pass(Long::Install) held by blocking thread"
                 );
                 assert!(d.gate.check_open().is_err(), "gate must remain permanently closed for shutdown");
 
@@ -668,11 +661,14 @@ mod tests {
                     "post-shutdown Viewer::drop must be skipped instead of spawning"
                 );
 
-                // Release the detached blocking thread and confirm it drops both guards cleanly on exit.
+                // Release the detached blocking thread and confirm it drops its pass cleanly on exit.
                 release_tx.send(()).unwrap();
                 tokio::time::timeout(Duration::from_secs(2), blocking_done_rx).await.unwrap().unwrap();
-                assert!(!d.is_resigning(), "ResignGuard clears once detached blocking thread finishes");
-                assert_eq!(d.gate.in_progress(), 0, "Pass(Long::Resign) clears once detached blocking thread finishes");
+                assert_eq!(
+                    d.gate.in_progress(),
+                    0,
+                    "Pass(Long::Install) clears once detached blocking thread finishes"
+                );
             })
             .await;
     }

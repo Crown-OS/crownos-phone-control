@@ -367,8 +367,7 @@ fn acts(req: &Request) -> bool {
     req.is_device_action()
         || matches!(
             req,
-            Request::Resign { .. }
-                | Request::UnlockReset
+            Request::UnlockReset
                 | Request::UnlockResetDevice { .. }
                 | Request::SetupStep { .. }
                 | Request::WdaForward { .. }

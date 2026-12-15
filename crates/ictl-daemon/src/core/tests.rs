@@ -1,5 +1,3 @@
-use std::time::SystemTime;
-
 use super::dispatch::{Lane, Waiting, admit, check_request, lane, recheck_front, with_unlock_note};
 use super::*;
 
@@ -120,123 +118,6 @@ async fn each_device_keeps_its_background_wda() {
 
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(d.cfg.state_file()).unwrap()).unwrap();
     assert_no_legacy_state_keys(&saved, "after saving device A");
-}
-
-/// A background WDA migrated from a pre-loopback `state.json` (no matching `loopback_wdas` / `tunnel_wdas` entry)
-/// carries `loopback: false` and `tunnel_address: None` (`address() == None`, not adoptable); a matching
-/// `loopback_wdas` entry preserves `loopback: true`, while a mismatched older PID in `loopback_wdas` is ignored.
-#[test]
-fn only_a_loopback_only_background_wda_is_attached_to_again() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-
-    // Pre-loopback entry (no loopback_wdas) -> address() == None, legacy_pid_only == true.
-    let mut p: Persisted =
-        serde_json::from_str(r#"{"detached_wdas":{"IPHONE":7},"detached_wda":{"udid":"IPHONE","pid":7}}"#).unwrap();
-    let m = p.migrate_legacy_detached_wdas(dir, "default", true);
-    assert_eq!(m.migrated, 1);
-    let rec = crate::adopt::read(dir, "IPHONE").unwrap().unwrap();
-    assert_eq!((rec.pid, rec.address(), rec.adoptable(), rec.legacy_pid_only), (7, None, false, true));
-
-    // Mismatched stale PID in loopback_wdas (9 vs detached_wdas 12) must NOT be treated as loopback.
-    crate::adopt::remove(dir, "IPHONE").unwrap();
-    let mut p2: Persisted =
-        serde_json::from_str(r#"{"detached_wdas":{"IPHONE":12},"loopback_wdas":{"IPHONE":9}}"#).unwrap();
-    assert_eq!(p2.migrate_legacy_detached_wdas(dir, "default", true).migrated, 1);
-    let rec2 = crate::adopt::read(dir, "IPHONE").unwrap().unwrap();
-    assert_eq!((rec2.pid, rec2.address(), rec2.legacy_pid_only), (12, None, true));
-
-    // Matching loopback_wdas entry preserves loopback = true (still legacy_pid_only -> not adoptable).
-    crate::adopt::remove(dir, "IPHONE").unwrap();
-    let mut p3: Persisted =
-        serde_json::from_str(r#"{"detached_wdas":{"IPHONE":9},"loopback_wdas":{"IPHONE":9}}"#).unwrap();
-    assert_eq!(p3.migrate_legacy_detached_wdas(dir, "default", true).migrated, 1);
-    let rec3 = crate::adopt::read(dir, "IPHONE").unwrap().unwrap();
-    assert_eq!((rec3.pid, rec3.address(), rec3.adoptable(), rec3.legacy_pid_only), (9, Some(LO), false, true));
-    assert_no_legacy_state_keys(&serde_json::to_value(&p3).unwrap(), "clean after migration");
-}
-
-/// A background WDA migrated from `tunnel_wdas` preserves its tunnel address (taking precedence over `loopback_wdas`),
-/// and saving `Persisted` afterwards emits no legacy `detached_*` keys.
-#[test]
-fn a_background_wda_launched_over_wifi_keeps_its_tunnel_address() {
-    let tunnel: std::net::IpAddr = "fd35:a1::1".parse().unwrap();
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let mut p: Persisted = serde_json::from_value(serde_json::json!({
-        "detached_wdas": { "IPAD": 30 },
-        "loopback_wdas": { "IPAD": 30 },
-        "tunnel_wdas": { "IPAD": [30, "fd35:a1::1"] }
-    }))
-    .unwrap();
-    assert_eq!(p.migrate_legacy_detached_wdas(dir, "default", true).migrated, 1);
-    let rec = crate::adopt::read(dir, "IPAD").unwrap().unwrap();
-    assert_eq!(rec.pid, 30);
-    assert!(!rec.loopback);
-    assert_eq!(rec.tunnel_address, Some(tunnel));
-    assert_eq!(rec.address(), Some(tunnel));
-    assert!(rec.legacy_pid_only);
-    assert_no_legacy_state_keys(&serde_json::to_value(&p).unwrap(), "after tunnel migration");
-}
-
-/// A `state.json` from v0.2.4 with only singular `detached_wda` migrates cleanly into `wda-adopt/` as
-/// `legacy_pid_only = true` (`Expect::Legacy`), and `state.json` no longer emits `detached_wda`.
-#[test]
-fn an_older_versions_background_wda_is_still_known() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let mut p: Persisted = serde_json::from_str(r#"{"detached_wda":{"udid":"IPHONE","pid":7}}"#).unwrap();
-    assert_eq!(p.migrate_legacy_detached_wdas(dir, "default", true).migrated, 1);
-    let rec = crate::adopt::read(dir, "IPHONE").unwrap().unwrap();
-    assert_eq!((rec.pid, rec.address(), rec.legacy_pid_only), (7, None, true));
-    assert_eq!(crate::detached::expect_for(&rec), crate::detached::Expect::Legacy);
-    assert_no_legacy_state_keys(&serde_json::to_value(&p).unwrap(), "after singular detached_wda migration");
-}
-
-/// Resign results are persisted solely as structured `resign_result` (no legacy `last_resign` written);
-/// legacy `last_resign` strings are parsed into `resign_result` on load when parseable, or kept in memory only
-/// for display/wire fallback when unparseable.
-#[test]
-fn resign_result_is_shown_in_the_reader_language() {
-    use ictl_l10n::{Lang, with_lang};
-    let mut p = Persisted::default();
-    p.record_resign(1_800_000_000, None);
-    let json_ok = serde_json::to_value(&p).unwrap();
-    assert_no_legacy_state_keys(&json_ok, "record_resign success");
-    // shown in local time with its offset (this machine's zone, whatever it is)
-    let when = crate::eventlog::format_local(1_800_000_000);
-    assert_eq!(with_lang(Lang::En, || p.last_resign_text()), Some(format!("{when} succeeded")));
-    assert_eq!(with_lang(Lang::Zh, || p.last_resign_text()), Some(format!("{when} 成功")));
-    p.record_resign(1_800_000_000, Some("boom".into()));
-    assert_eq!(with_lang(Lang::En, || p.last_resign_text()), Some(format!("{when} failed: boom")));
-    assert_no_legacy_state_keys(&serde_json::to_value(&p).unwrap(), "record_resign error");
-
-    // Legacy success string is migrated into structured `resign_result` (UTC -> local display in active language).
-    let old_ok: Persisted = serde_json::from_str(r#"{"last_resign":"2026-12-06 10:00:00 成功"}"#).unwrap();
-    assert_eq!(old_ok.resign_result, Some(ResignRecord { at: 1_796_551_200, error: None }));
-    let when_old = crate::eventlog::format_local(1_796_551_200);
-    assert_eq!(with_lang(Lang::En, || old_ok.last_resign_text()), Some(format!("{when_old} succeeded")));
-    assert_no_legacy_state_keys(&serde_json::to_value(&old_ok).unwrap(), "migrated legacy ok");
-
-    // Legacy failure string is migrated into structured `resign_result` with its error reason preserved.
-    let old_err: Persisted =
-        serde_json::from_str(r#"{"last_resign":"2026-12-06 10:00:00 失败：apple id session expired"}"#).unwrap();
-    assert_eq!(
-        old_err.resign_result,
-        Some(ResignRecord { at: 1_796_551_200, error: Some("apple id session expired".into()) })
-    );
-    assert_eq!(
-        with_lang(Lang::En, || old_err.last_resign_text()),
-        Some(format!("{when_old} failed: apple id session expired"))
-    );
-    assert_no_legacy_state_keys(&serde_json::to_value(&old_err).unwrap(), "migrated legacy err");
-
-    // Unparseable legacy string stays in memory for display and wire fallback, but is never written back to disk.
-    let unparseable: Persisted = serde_json::from_str(r#"{"last_resign":"custom legacy note"}"#).unwrap();
-    assert_eq!(unparseable.resign_result, None);
-    assert_eq!(with_lang(Lang::En, || unparseable.last_resign_text()).as_deref(), Some("custom legacy note"));
-    assert_eq!(unparseable.to_wire().last_resign.as_deref(), Some("custom legacy note"));
-    assert_no_legacy_state_keys(&serde_json::to_value(&unparseable).unwrap(), "unparseable legacy last_resign");
 }
 
 /// RAII guard for a test [`Daemon`] and its short private `/tmp` directory.
@@ -472,176 +353,6 @@ async fn touch_move_distinguishes_closed_hid_from_changed_connection() {
     );
     assert!(g.session.hid.touch_rotation.is_none());
     assert!(g.session.hid.touch_device_id.is_none());
-}
-
-/// Without WDA, both `route` and `after_wda` follow the device and the backend setting: iOS 27 natively by default,
-/// the HID fallback when set to use WDA, nothing below iOS 27; an unknown version is given the HID fallback, as before
-#[tokio::test]
-async fn the_route_without_wda_follows_the_ios_version_and_backend() {
-    let kind = |r: Route<'_>| match r {
-        Route::Wda { .. } => "wda",
-        Route::Native => "native",
-        Route::Hid => "hid",
-        Route::Unavailable => "unavailable",
-    };
-    let info = |v: &str| ictl_device::DeviceInfo {
-        udid: "u".into(),
-        name: "n".into(),
-        product_type: "iPhone16,2".into(),
-        product_version: v.into(),
-    };
-    for (backend, version, want, want_after) in [
-        (crate::config::IosBackend::Auto, Some("27.2.1"), "native", After::Native),
-        (crate::config::IosBackend::Native, Some("27.0"), "native", After::Native),
-        (crate::config::IosBackend::Wda, Some("27.2.1"), "hid", After::Hid),
-        (crate::config::IosBackend::Auto, Some("26.7.3"), "unavailable", After::None),
-        (crate::config::IosBackend::Wda, None, "hid", After::Hid),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut cfg = Config::for_test(dir.path());
-        cfg.ios_backend = backend;
-        let d = TestDaemon::from_parts(Daemon::new(cfg), dir);
-        let mut g = d.inner.lock().await;
-        g.conn.info = version.map(info);
-        assert_eq!(d.after_wda(&g), want_after, "{backend:?} {version:?}");
-        assert_eq!(want_after.has_hid(), want != "unavailable", "{backend:?} {version:?}");
-        assert_eq!(kind(d.route(&mut g)), want, "{backend:?} {version:?}");
-    }
-}
-
-/// Every fallback-capable action routed through [`Daemon::route`] fails fast with `wda_down` and preserves its
-/// delivery/stage classification when WDA is down without an HID fallback (`Route::Unavailable`), and `replace_text`
-/// refuses `Route::Hid` as well since HID cannot read back fields.
-#[tokio::test]
-async fn fallback_actions_fail_fast_on_unavailable_route() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut cfg = Config::for_test(dir.path());
-    cfg.ios_backend = crate::config::IosBackend::Wda;
-    let d = TestDaemon::from_parts(Daemon::new(cfg), dir);
-    let mut g = d.inner.lock().await;
-    g.conn.state = DeviceState::Ready;
-    g.conn.info = Some(ictl_device::DeviceInfo {
-        udid: "u".into(),
-        name: "n".into(),
-        product_type: "iPhone16,2".into(),
-        product_version: "26.7.3".into(),
-    });
-
-    ictl_l10n::scope(ictl_l10n::Lang::Zh, async {
-        let tap_err = d.tap(&mut g, 10., 20., 1, None).await.unwrap_err();
-        assert!(
-            matches!(
-                &tap_err,
-                crate::error::Error::Action {
-                    delivery: crate::protocol::Delivery::NotSent,
-                    stage: crate::protocol::FailureStage::Preflight,
-                    message,
-                } if message.contains("WDA 不可用")
-            ),
-            "tap on Unavailable: {tap_err:?}"
-        );
-
-        let seq_err = d.tap_sequence(&mut g, &[(10., 20.)]).await.unwrap_err();
-        assert!(seq_err.to_string().contains("WDA 不可用"), "tap_sequence on Unavailable: {seq_err:?}");
-
-        let lp_err = d.long_press(&mut g, 10., 20., 0.5, None).await.unwrap_err();
-        assert!(
-            matches!(
-                &lp_err,
-                crate::error::Error::Action {
-                    delivery: crate::protocol::Delivery::NotSent,
-                    stage: crate::protocol::FailureStage::Preflight,
-                    message,
-                } if message.contains("WDA 不可用")
-            ),
-            "long_press on Unavailable: {lp_err:?}"
-        );
-
-        let swipe_err = d
-            .swipe(
-                &mut g,
-                crate::tools::Stroke { from: (10., 20.), to: (10., 80.), seconds: 0.3, hold: 0.0 },
-                None,
-                false,
-            )
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(
-                &swipe_err,
-                crate::error::Error::Action {
-                    delivery: crate::protocol::Delivery::NotSent,
-                    stage: crate::protocol::FailureStage::Preflight,
-                    message,
-                } if message.contains("WDA 不可用")
-            ),
-            "swipe on Unavailable: {swipe_err:?}"
-        );
-
-        let touch_err = d.touch(&mut g, crate::protocol::TouchPhase::Down, 10., 20., None).await.unwrap_err();
-        assert!(
-            matches!(
-                &touch_err,
-                Response::Error { retry_as_gesture: true, message, .. } if message.contains("WDA 不可用")
-            ),
-            "touch Down on Unavailable must set retry_as_gesture: {touch_err:?}"
-        );
-
-        let mut verified = None;
-        let type_err = d.type_text(&mut g, "hi", false, &mut verified).await.unwrap_err();
-        assert!(
-            matches!(
-                &type_err,
-                crate::error::Error::Action {
-                    delivery: crate::protocol::Delivery::NotSent,
-                    stage: crate::protocol::FailureStage::Connect,
-                    message,
-                } if message.contains("WDA 不可用")
-            ),
-            "type_text on Unavailable: {type_err:?}"
-        );
-
-        let rep_err = d.replace_text(&mut g, "hi", false).await.unwrap_err();
-        assert!(
-            matches!(
-                &rep_err,
-                crate::error::Error::Action {
-                    delivery: crate::protocol::Delivery::NotSent,
-                    stage: crate::protocol::FailureStage::Preflight,
-                    message,
-                } if message.contains("WDA 不可用")
-            ),
-            "replace_text on Unavailable: {rep_err:?}"
-        );
-
-        let home_err = d.press_button(&mut g, "home", false).await.unwrap_err();
-        assert!(home_err.to_string().contains("WDA 不可用"), "press_button(home) on Unavailable: {home_err:?}");
-
-        let lock_err = d.press_button(&mut g, "lock", false).await.unwrap_err();
-        assert!(lock_err.to_string().contains("WDA 不可用"), "press_button(lock) on Unavailable: {lock_err:?}");
-
-        let shot_err = d.screenshot(&mut g, None, Duration::ZERO).await.unwrap_err();
-        assert!(shot_err.to_string().contains("WDA 不可用"), "screenshot on Unavailable: {shot_err:?}");
-
-        // Switch to iOS 27 WDA-mode (Route::Hid): replace_text still refuses because HID cannot read back fields.
-        g.conn.info.as_mut().unwrap().product_version = "27.2.1".into();
-        assert_eq!(d.after_wda(&g), After::Hid);
-        let rep_hid = d.replace_text(&mut g, "hi", false).await.unwrap_err();
-        assert!(
-            matches!(
-                &rep_hid,
-                crate::error::Error::Action {
-                    delivery: crate::protocol::Delivery::NotSent,
-                    stage: crate::protocol::FailureStage::Preflight,
-                    message,
-                } if message.contains("WDA 不可用")
-            ),
-            "replace_text on Hid: {rep_hid:?}"
-        );
-    })
-    .await;
-
-    drop(g);
 }
 
 /// A background check (the page's status and alert polls) gives way: it doesn't wait for the device lock, nor
@@ -1078,17 +789,15 @@ fn wireless_revocation_survives_a_busy_queue_with_or_without_udid() {
 }
 
 #[tokio::test]
-async fn a_handoff_exposes_errors_and_signing_prompt_while_staying_active_during_initial_start() {
-    let d = test_daemon("handoff-needs-signing");
+async fn a_handoff_exposes_errors_and_a_too_old_ios_while_staying_active_during_initial_start() {
+    let d = test_daemon("handoff-needs-newer-ios");
     let mut g = d.inner.lock().await;
     g.conn.handoff = Some(Link::Wifi);
     d.set_state(&mut g, DeviceState::Preparing { last_error: None });
     assert_eq!(g.conn.handoff, Some(Link::Wifi));
-    d.set_state(&mut g, DeviceState::WdaStarting { last_error: None });
-    assert_eq!(g.conn.handoff, Some(Link::Wifi));
 
     let queued_gen = d.gate.generation();
-    d.set_state(&mut g, DeviceState::WdaStarting { last_error: Some("boom".into()) });
+    d.set_state(&mut g, DeviceState::Preparing { last_error: Some("boom".into()) });
     assert!(g.conn.handoff.is_none());
     assert!(d.check_attachment(&Request::Tap { x: 0., y: 0., count: 1 }, &g, queued_gen, None).is_err());
 
@@ -1097,7 +806,7 @@ async fn a_handoff_exposes_errors_and_signing_prompt_while_staying_active_during
     assert!(g.conn.handoff.is_none());
 
     g.conn.handoff = Some(Link::Wifi);
-    d.set_state(&mut g, DeviceState::NeedsSigning);
+    d.set_state(&mut g, DeviceState::NeedsNewerIos { version: "26.4".into() });
     assert!(g.conn.handoff.is_none());
 }
 
@@ -1175,82 +884,6 @@ async fn dropping_a_tunnel_keeps_usb_wda_and_mjpeg_route() {
     assert!(d.mjpeg_route.borrow().is_some());
 }
 
-/// Over Wi-Fi WDA is reached through the tunnel (D20): dropping the tunnel (a failed HID fallback, the control
-/// page's stream) drops the WDA session and its MJPEG route with it, and WDA is started again at once instead of
-/// looking ready on a dead connection
-#[tokio::test]
-async fn dropping_the_tunnel_drops_wifi_wda_and_its_mjpeg_route() {
-    let d = test_daemon("wifi-drop-tunnel");
-    let mut g = d.inner.lock().await;
-    let usb = Endpoint { udid: "phone".into(), device_id: 4, link: Link::Usb, network_address: None };
-    let wifi = Endpoint {
-        device_id: 5,
-        link: Link::Wifi,
-        network_address: Some("192.168.10.14:0".parse().unwrap()),
-        ..usb.clone()
-    };
-    // A tunnel transport (Wi-Fi WDA): drop_tunnel checks `transport.rides_tunnel()`, not `device.link()`.
-    let transport = DeviceTransport::for_test_tunnel("fd00::1".parse().unwrap(), ictl_wda::runner::WDA_PORT);
-    g.conn.set_device_for_test(Some(Device::from_endpoint(&wifi)));
-    g.session.wda = Some(WdaClient::new(transport.clone()));
-    g.conn.state = DeviceState::Ready;
-    d.mjpeg_route.send_replace(Some(crate::mjpeg::PublishedRoute {
-        udid: "phone".into(),
-        transport,
-        usb_mux_generation: None,
-    }));
-    let woken = d.wake.notified();
-    d.drop_tunnel(&mut g).await;
-    assert!(g.session.wda.is_none() && g.session.runner.is_none());
-    assert!(d.mjpeg_route.borrow().is_none());
-    assert_eq!(g.conn.state, DeviceState::WdaStarting { last_error: None }, "not ready on a dead connection");
-    tokio::time::timeout(std::time::Duration::from_secs(1), woken).await.expect("a round is asked for at once");
-}
-
-#[tokio::test]
-async fn drop_tunnel_checks_transport_rides_tunnel() {
-    let d = test_daemon("drop-tunnel-transport");
-    let mut g = d.inner.lock().await;
-    let usb = Endpoint { udid: "phone".into(), device_id: 4, link: Link::Usb, network_address: None };
-    let wifi = Endpoint {
-        device_id: 5,
-        link: Link::Wifi,
-        network_address: Some("192.168.10.14:0".parse().unwrap()),
-        ..usb.clone()
-    };
-    // Even if g.conn.device is Link::Wifi, a non-tunnel transport must not be torn down by drop_tunnel.
-    let non_tunnel =
-        DeviceTransport::new(Device::from_endpoint(&usb).usb_provider().unwrap(), ictl_wda::runner::WDA_PORT);
-    assert!(!non_tunnel.rides_tunnel());
-    g.conn.set_device_for_test(Some(Device::from_endpoint(&wifi)));
-    g.session.wda = Some(WdaClient::new(non_tunnel.clone()));
-    g.conn.state = DeviceState::Ready;
-    d.mjpeg_route.send_replace(Some(crate::mjpeg::PublishedRoute {
-        udid: "phone".into(),
-        transport: non_tunnel,
-        usb_mux_generation: None,
-    }));
-    d.drop_tunnel(&mut g).await;
-    assert!(g.session.wda.is_some(), "non-tunnel transport must survive drop_tunnel");
-    assert!(d.mjpeg_route.borrow().is_some());
-
-    // Conversely, a tunnel transport tears down WDA even if g.conn.device is absent or USB.
-    let tunnel = DeviceTransport::for_test_tunnel("fd00::2".parse().unwrap(), ictl_wda::runner::WDA_PORT);
-    assert!(tunnel.rides_tunnel());
-    g.conn.set_device_for_test(Some(Device::from_endpoint(&usb)));
-    g.session.wda = Some(WdaClient::new(tunnel.clone()));
-    g.conn.state = DeviceState::Ready;
-    d.mjpeg_route.send_replace(Some(crate::mjpeg::PublishedRoute {
-        udid: "phone".into(),
-        transport: tunnel,
-        usb_mux_generation: None,
-    }));
-    d.drop_tunnel(&mut g).await;
-    assert!(g.session.wda.is_none(), "tunnel transport must be dropped by drop_tunnel");
-    assert!(d.mjpeg_route.borrow().is_none());
-    assert_eq!(g.conn.state, DeviceState::WdaStarting { last_error: None });
-}
-
 #[tokio::test]
 async fn ensure_tunnel_reuses_live_tunnel_and_drops_closed_tunnel() {
     let d = test_daemon("ensure-tunnel-closed");
@@ -1300,7 +933,7 @@ async fn ensure_tunnel_reuses_live_tunnel_and_drops_closed_tunnel() {
     assert!(g.session.tunnel.is_none(), "dead tunnel must not remain cached after reopen fails");
     assert!(g.session.wda.is_none(), "tunnel-riding WDA must be cleared when closed tunnel is dropped");
     assert!(d.mjpeg_route.borrow().is_none(), "mjpeg route riding closed tunnel must be cleared");
-    assert_eq!(g.conn.state, DeviceState::WdaStarting { last_error: None });
+    assert_eq!(g.conn.state, DeviceState::Preparing { last_error: None });
     tokio::time::timeout(Duration::from_secs(1), woken)
         .await
         .expect("supervision must be woken after dropping tunnel-riding WDA");
@@ -1356,24 +989,6 @@ async fn coordinate_from_a_previous_view_is_rejected_before_dispatch() {
         ictl_l10n::scope(ictl_l10n::Lang::Zh, d.handle(Request::Tap { x: 3.0, y: 4.0, count: 1 }, Instant::now(), ctx))
             .await;
     assert!(matches!(r, Response::Error { message, retry_as_gesture: false, .. } if message.contains("画面")));
-}
-
-#[tokio::test]
-async fn transient_status_miss_keeps_the_view_and_finger_until_loss_is_confirmed() {
-    let d = test_daemon("status-miss-display");
-    let mut g = d.inner.lock().await;
-    let size = ScreenSize { width: 393., height: 852. };
-    crate::core::update_display_geometry(&mut g.dev.display, Some((size, Rotation::Portrait)));
-    let id = g.dev.display.as_ref().unwrap().id.clone();
-    g.session.hid.touch_rotation = Some(Rotation::Portrait);
-    for _ in 1..Misses::LIMIT {
-        assert!(!d.confirm_wda_loss(&mut g, true).await);
-        assert_eq!(g.dev.display.as_ref().unwrap().id, id);
-        assert_eq!(g.session.hid.touch_rotation, Some(Rotation::Portrait));
-    }
-    assert!(d.confirm_wda_loss(&mut g, true).await);
-    assert!(g.dev.display.is_none());
-    assert!(g.session.hid.touch_rotation.is_none());
 }
 
 #[tokio::test]
@@ -1558,21 +1173,6 @@ async fn request_for_another_device_is_refused() {
     assert!(matches!(&r, Response::Error { message, .. } if message.contains("设备变了")), "{r:?}");
 }
 
-/// 手机上的描述文件：CMS 外壳里包着 XML plist（同 ictl-sign 的解析方式）
-fn profile(app_id: &str, devices: &[&str], expires: &str) -> Vec<u8> {
-    let devs: String = devices.iter().map(|d| format!("<string>{d}</string>")).collect();
-    let xml = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>
-<key>Name</key><string>iOS Team Provisioning Profile</string>
-<key>TeamIdentifier</key><array><string>TEAM1</string></array>
-<key>ExpirationDate</key><date>{expires}</date>
-<key>ProvisionedDevices</key><array>{devs}</array>
-<key>Entitlements</key><dict><key>application-identifier</key><string>{app_id}</string></dict>
-</dict></plist>"#
-    );
-    [&[0x30u8, 0x82][..], xml.as_bytes(), &[0x00, 0xa0]].concat()
-}
-
 #[test]
 fn wda_down_when_no_device_does_not_promise_recovery() {
     ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || {
@@ -1580,71 +1180,6 @@ fn wda_down_when_no_device_does_not_promise_recovery() {
         let m = wda_down(&DeviceState::Absent, None);
         assert!(m.contains("手机未连接") && !m.contains("1~2 分钟") && !m.contains("可照常用"), "{m}");
     });
-}
-
-#[test]
-fn wda_down_mentions_hid_fallback_only_from_ios_27() {
-    ictl_l10n::with_lang(ictl_l10n::Lang::Zh, || {
-        let info = |v: &str| DeviceInfo { product_version: v.into(), ..Default::default() };
-        let st = DeviceState::WdaStarting { last_error: None };
-        assert!(wda_down(&st, Some(&info("27.0.1"))).contains("可照常用"));
-        assert!(wda_down(&st, None).contains("可照常用"));
-        let old = wda_down(&st, Some(&info("26.6.1")));
-        assert!(old.contains("没有 HID 后备路线") && !old.contains("可照常用"), "{old}");
-    });
-}
-
-const WDA: &str = "com.facebook.WebDriverAgentRunner.xctrunner.TEAM1";
-
-/// 和上面 XML 里的日期对应的时刻
-fn at(s: &str) -> SystemTime {
-    let secs = match s {
-        "2026-11-10T15:35:00Z" => 1794324900,
-        "2026-11-12T00:00:00Z" => 1794441600,
-        _ => unreachable!(),
-    };
-    UNIX_EPOCH + Duration::from_secs(secs)
-}
-
-/// 真机情况：iPhone 上装的是 11-03 签的（11-10 到期），之后给 iPad 签的那份（11-13）只装到了 iPad 上
-#[test]
-fn wda_profile_is_the_one_on_this_phone() {
-    let iphone = "00008130-00AA00AA00AA00AA";
-    let ps = vec![
-        profile(&format!("TEAM1.{WDA}"), &[iphone], "2026-11-10T15:35:00Z"),
-        profile("TEAM1.com.example.other", &[iphone], "2027-01-01T00:00:00Z"),
-        profile(&format!("TEAM2.{WDA}"), &[iphone], "2027-01-01T00:00:00Z"),
-        profile(&format!("TEAM1.{WDA}"), &["00008020-00BB00BB00BB00BB"], "2026-11-13T12:26:31Z"),
-        b"not a profile".to_vec(),
-    ];
-    assert_eq!(wda_profile(&ps, Some("TEAM1"), WDA, iphone).map(|p| p.expires), Some(at("2026-11-10T15:35:00Z")));
-    // UDID 大小写不敏感；装过两次取晚的
-    let mut twice = ps.clone();
-    twice.push(profile(&format!("TEAM1.{WDA}"), &[&iphone.to_lowercase()], "2026-11-12T00:00:00Z"));
-    assert_eq!(wda_profile(&twice, Some("TEAM1"), WDA, iphone).map(|p| p.expires), Some(at("2026-11-12T00:00:00Z")));
-    // 没装过：没有包含这台手机的
-    assert_eq!(wda_profile(&ps, Some("TEAM1"), WDA, "00008101-AAAA").map(|p| p.expires), None);
-    // 不知道团队 ID 时只看 Bundle ID
-    assert!(wda_profile(&ps, None, WDA, iphone).is_some());
-}
-
-#[test]
-fn device_profile_left_falls_back_to_signing_record_only_when_unknown() {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    let mut p = Persisted::default();
-    p.profile_expires = Some(now + 6 * 86400);
-    let wire = p.to_wire();
-    let days = |d: Option<Duration>| d.map(|d| (d.as_secs() + 3600) / 86400);
-    assert_eq!(days(DeviceProfile::Expires(now + 4 * 86400).left_with_fallback(p.profile_expires)), Some(4));
-    assert_eq!(days(DeviceProfile::Unknown("x".into()).left_with_fallback(p.profile_expires)), Some(6));
-    assert_eq!(days(DeviceProfile::NotChecked.left_with_fallback(p.profile_expires)), Some(6));
-    assert_eq!(DeviceProfile::Missing.left_with_fallback(p.profile_expires), None);
-    assert_eq!(DeviceProfile::Expires(now - 10).left_with_fallback(p.profile_expires), Some(Duration::ZERO));
-    assert_eq!(days(DeviceProfile::Expires(now + 4 * 86400).left(&wire)), Some(4));
-    assert_eq!(days(DeviceProfile::Unknown("x".into()).left(&wire)), Some(6));
-    assert_eq!(days(DeviceProfile::NotChecked.left(&wire)), Some(6));
-    assert_eq!(DeviceProfile::Missing.left(&wire), None);
-    assert_eq!(DeviceProfile::Expires(now - 10).left(&wire), Some(Duration::ZERO));
 }
 
 /// Switching to another device and back: the first one's size is still known (the HID fallback needs it while
@@ -2209,7 +1744,7 @@ async fn client_cancel_during_uninstall_resolution_returns_not_sent_without_subm
             gone_tx.send(()).unwrap();
             let mut gone = Some(gone_rx);
             match d.preflight_task_check(&req, &admission, &mut gone) {
-                crate::core::TaskCheck::Refused(resp) => {
+                crate::core::dispatch::TaskCheck::Refused(resp) => {
                     assert_eq!(resp.delivery(&req), Delivery::NotSent);
                     assert_eq!(resp.failure_stage(), Some(FailureStage::Preflight));
                 }
@@ -2249,7 +1784,6 @@ async fn legacy_state_fixtures_upgrade_migrate_and_save_clean() {
             assert_eq!(p.wda_bundle.as_deref(), Some("com.example.WebDriverAgentRunner.xctrunner"), "{tag}");
             assert_eq!(p.profile_expires, Some(1_800_000_000), "{tag}");
             assert_eq!(p.screen_for(Some(UDID_A)), Some(SCREEN_A), "{tag}: screen A");
-            assert!(p.last_resign_text().is_some(), "{tag}: resign text");
 
             match tag {
                 "v0_1_3" => {
@@ -3256,69 +2790,5 @@ async fn list_apps_request_filters_hidden_system_services_from_text_and_data() {
             "resolve_cached must skip hidden entries on the user-apps fast path"
         );
         assert_eq!(d.resolve_cached(&mut g, "PDUIApp").await.unwrap(), None);
-    }
-}
-
-#[tokio::test]
-async fn hid_touch_rotation_prefers_springboard_for_hid_fallback_and_falls_back_to_screenshot() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    let dir = tempfile::tempdir().unwrap();
-    let mut cfg = Config::for_test(dir.path());
-    cfg.ios_backend = crate::config::IosBackend::Wda;
-    let d = TestDaemon::from_parts(Daemon::new(cfg), dir);
-
-    let calls = Arc::new(AtomicUsize::new(0));
-    let current = Arc::new(std::sync::Mutex::new(Some(Rotation::TopToLeft)));
-    {
-        let calls_c = calls.clone();
-        let current_c = current.clone();
-        *d.test_interface_rotation.lock().unwrap() = Some(Arc::new(move || {
-            calls_c.fetch_add(1, Ordering::SeqCst);
-            *current_c.lock().unwrap()
-        }));
-    }
-
-    {
-        let mut g = d.inner.lock().await;
-        // iOS 27 configured for WDA, with WDA currently down -> Route::Hid (HID fallback).
-        g.conn.info = Some(DeviceInfo {
-            udid: "PHONE-A".into(),
-            name: "iPhone".into(),
-            product_type: "iPhone16,2".into(),
-            product_version: "27.2.1".into(),
-        });
-        g.conn.state = DeviceState::WdaStarting { last_error: None };
-        assert!(matches!(d.route(&mut g), Route::Hid), "expected Route::Hid");
-        assert!(g.dev.last_rotation().is_none(), "cold start after daemon restart has no cached rotation");
-
-        // 1. Left-landscape query on Route::Hid uses SpringBoard directly and records last_rotation.
-        let r1 = d.hid_touch_rotation(&mut g).await.expect("SpringBoard gives TopToLeft without screenshot");
-        assert_eq!(r1, Rotation::TopToLeft);
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(g.dev.last_rotation().map(|(_, r)| r), Some(Rotation::TopToLeft));
-
-        // 2. Right-landscape query distinguishes TopToRight accurately without needing WDA.
-        *current.lock().unwrap() = Some(Rotation::TopToRight);
-        let r2 = d.hid_touch_rotation(&mut g).await.expect("SpringBoard gives TopToRight without screenshot");
-        assert_eq!(r2, Rotation::TopToRight);
-        assert_eq!(calls.load(Ordering::SeqCst), 2);
-        assert_eq!(g.dev.last_rotation().map(|(_, r)| r), Some(Rotation::TopToRight));
-
-        // 3. When SpringBoard returns None (unavailable/Unknown), falls back to the screenshot path.
-        *current.lock().unwrap() = None;
-        let err = d.hid_touch_rotation(&mut g).await.unwrap_err().to_string();
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
-        assert!(
-            err.contains("核对 HID 方向失败") || err.contains("Checking the HID orientation failed"),
-            "expected screenshot fallback error when SpringBoard returns None, got: {err}"
-        );
-
-        // 4. Below iOS 27 (Route::Unavailable) still rejects immediately without querying SpringBoard.
-        g.conn.info.as_mut().unwrap().product_version = "26.7.3".into();
-        assert!(matches!(d.route(&mut g), Route::Unavailable));
-        let err_old = d.hid_touch_rotation(&mut g).await.unwrap_err().to_string();
-        assert_eq!(calls.load(Ordering::SeqCst), 3, "Route::Unavailable must not call SpringBoard");
-        assert!(err_old.contains("WDA"), "expected wda_down error, got: {err_old}");
     }
 }

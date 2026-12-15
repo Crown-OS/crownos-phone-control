@@ -9,11 +9,8 @@ use ictl_daemon::config::env as env_nonempty;
 use ictl_daemon::protocol::{self, Request, Response};
 
 pub async fn ask(socket: &Path, req: Request) -> anyhow::Result<Response> {
-    // 签名要等装完，不设时限；其余命令守护进程忙也最多等 3 分钟
-    let timeout = match req {
-        Request::Resign { .. } => None,
-        _ => Some(req.client_timeout(Duration::from_secs(180))),
-    };
+    // 守护进程忙时最多等 3 分钟
+    let timeout = Some(req.client_timeout(Duration::from_secs(180)));
     protocol::call(socket, &req, timeout).await.with_context(|| {
         ictl_l10n::trf!("连不上守护进程（{}）：先启动它（iphone-control service start；没装后台服务的，运行 iphone-control 按引导装，或在另一个终端运行 iphone-control daemon）；\
              守护进程以别的用户运行时，用 --socket 或 ICTL_SOCKET 指到它的控制接口", "Can't reach the daemon ({}): start it first (iphone-control service start; without a background service, run iphone-control and let the guide set one up, or run iphone-control daemon in another terminal); if the daemon runs as another user, point --socket or ICTL_SOCKET at its control socket",
@@ -44,12 +41,6 @@ pub async fn snapshot(socket: &Path) -> anyhow::Result<ictl_daemon::Snapshot> {
             bail!("{}", ictl_l10n::tr!("守护进程返回了意外的响应", "The daemon sent an unexpected response"))
         }
     }
-}
-
-/// 账号目录和 anisette 地址：与守护进程同一份配置（路径、环境变量的读法都在 Config 里）
-pub fn account_dir(data_dir: &Path) -> ictl_sign::AccountDir {
-    let cfg = ictl_daemon::Config::from_env(data_dir);
-    cfg.account()
 }
 
 /// The device leases' directory, as the daemon of this command's instance and data directory sees it: the one a

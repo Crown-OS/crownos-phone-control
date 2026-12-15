@@ -66,7 +66,7 @@ async fn others_may_look_but_not_act_until_the_user_takes_over() {
     let ts = tasks();
     let t = open(&ts);
     assert!(message(admit(&ts, &tap(), None).await).contains(&t.id));
-    assert!(admit(&ts, &Request::Resign { force: true }, None).await.is_err());
+    assert!(admit(&ts, &Request::UnlockReset, None).await.is_err());
     let shot = Request::Screenshot { region: None, max_age_ms: 0 };
     assert!(matches!(admit(&ts, &shot, None).await, Ok((Admission::Free, _))));
     let up = Request::Touch { phase: TouchPhase::Up, x: 0.0, y: 0.0 };
